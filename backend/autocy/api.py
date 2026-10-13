@@ -1,0 +1,214 @@
+"""HTTP API + scheduler. Serves the built PWA from ../frontend/dist."""
+
+import asyncio
+import hashlib
+import hmac
+import logging
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import discovery, scrape
+from .config import config
+from .db import DB
+from .monid import Monid
+
+log = logging.getLogger("autocy")
+CY = ZoneInfo("Asia/Nicosia")
+DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+COOKIE = "autocy_session"
+
+config.data_dir.mkdir(parents=True, exist_ok=True)
+db = DB(config.db_path)
+discovery.seed(db)
+
+
+def _token() -> str:
+    return hmac.new(config.secret.encode(), config.app_password.encode(), hashlib.sha256).hexdigest()
+
+
+def auth(request: Request) -> None:
+    if not config.app_password:
+        return
+    if not hmac.compare_digest(request.cookies.get(COOKIE, ""), _token()):
+        raise HTTPException(401, "login required")
+
+
+def schedule() -> dict[str, Any]:
+    return db.get("schedule", {"times": config.schedule, "days": [0, 1, 2, 3, 4, 5, 6], "enabled": True})
+
+
+async def _scheduler() -> None:
+    """Fire scheduled runs at the configured Cyprus-local times."""
+    fired: set[str] = set()
+    while True:
+        try:
+            s = schedule()
+            now = datetime.now(CY)
+            key = now.strftime("%Y-%m-%d %H:%M")
+            if s.get("enabled") and now.weekday() in s.get("days", []) and now.strftime("%H:%M") in s.get("times", []) \
+                    and key not in fired:
+                fired.add(key)
+                asyncio.create_task(scrape.run(db, "schedule"))
+        except Exception:
+            log.exception("scheduler")
+        await asyncio.sleep(20)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(_scheduler())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="AutoCY", lifespan=lifespan)
+
+
+class Login(BaseModel):
+    password: str
+
+
+@app.post("/api/login")
+def login(body: Login, response: Response):
+    if config.app_password and not hmac.compare_digest(body.password, config.app_password):
+        time.sleep(1)
+        raise HTTPException(401, "wrong password")
+    response.set_cookie(COOKIE, _token(), max_age=365 * 86400, httponly=True, samesite="lax", secure=True)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(_: None = Depends(auth)):
+    return {"ok": True}
+
+
+def _multi(v: Optional[str]) -> list[str]:
+    return [x for x in (v or "").split(",") if x]
+
+
+@app.get("/api/listings")
+def listings(request: Request, _: None = Depends(auth)):
+    p = request.query_params
+    f: dict[str, Any] = {k: _multi(p.get(k)) for k in
+                         ["make", "model", "fuel", "gearbox", "body", "color", "drivetrain", "district", "source"]}
+    for k in ["year", "price", "km", "engine"]:
+        for b in ["min", "max"]:
+            if p.get(f"{k}_{b}"):
+                f[f"{k}_{b}"] = float(p[f"{k}_{b}"])
+    f.update(q=p.get("q"), sort=p.get("sort"), limit=p.get("limit"), offset=p.get("offset"),
+             include_unknown=p.get("include_unknown", "1") == "1")
+    return db.search(f)
+
+
+@app.get("/api/listings/{listing_id}")
+def listing(listing_id: int, _: None = Depends(auth)):
+    item = db.listing(listing_id)
+    if not item:
+        raise HTTPException(404)
+    return item
+
+
+class SaveBody(BaseModel):
+    saved: bool
+
+
+@app.post("/api/listings/{listing_id}/save")
+def save(listing_id: int, body: SaveBody, _: None = Depends(auth)):
+    db.save(listing_id, body.saved)
+    return {"saved": body.saved}
+
+
+@app.get("/api/saved")
+def saved(_: None = Depends(auth)):
+    return {"items": db.saved_listings()}
+
+
+@app.get("/api/facets")
+def facets(_: None = Depends(auth)):
+    return db.facets()
+
+
+@app.get("/api/status")
+async def status(_: None = Depends(auth)):
+    balance = None
+    m = Monid(0)
+    try:
+        balance = await m.balance()
+    except Exception as e:
+        log.info("balance: %s", e)
+    finally:
+        await m.close()
+    runs = db.runs(10)
+    month_start = datetime.now(CY).replace(day=1, hour=0, minute=0, second=0).timestamp()
+    month_cost = db.query("SELECT COALESCE(SUM(cost_usd), 0) AS c FROM runs WHERE started_at >= ?", [month_start])[0]["c"]
+    return {"running": scrape.is_running(), "runs": runs, "monid_balance": balance, "month_cost": month_cost,
+            "schedule": schedule(), "channels": db.channels(enabled_only=False),
+            "telegram_account": scrape.telegram.account_ready(), "sources": config.sources}
+
+
+@app.post("/api/refresh")
+async def refresh(_: None = Depends(auth)):
+    if scrape.is_running():
+        return {"started": False, "reason": "already running"}
+    asyncio.create_task(scrape.run(db, "manual"))
+    return {"started": True}
+
+
+class Schedule(BaseModel):
+    times: list[str]
+    days: list[int]
+    enabled: bool
+
+
+@app.put("/api/schedule")
+def set_schedule(body: Schedule, _: None = Depends(auth)):
+    times = sorted({t for t in body.times if len(t) == 5 and t[2] == ":"})[:5]  # at most 5 runs a day
+    db.set("schedule", {"times": times, "days": sorted(set(body.days)), "enabled": body.enabled})
+    return schedule()
+
+
+class ChannelBody(BaseModel):
+    platform: str
+    handle: str
+    enabled: Optional[bool] = None
+
+
+@app.post("/api/channels")
+def add_channel(body: ChannelBody, _: None = Depends(auth)):
+    handle = body.handle.strip()
+    if body.platform == "telegram":
+        handle = handle.split("t.me/")[-1].strip("/@ ").removeprefix("s/")
+    kind = "hashtag" if body.platform == "instagram" and handle.startswith("#") else ""
+    db.add_channel(body.platform, handle.lstrip("#@"), handle, kind)
+    return {"ok": True}
+
+
+@app.patch("/api/channels")
+def toggle_channel(body: ChannelBody, _: None = Depends(auth)):
+    if body.enabled is not None:
+        db.update_channel(body.platform, body.handle, enabled=int(body.enabled))
+    return {"ok": True}
+
+
+media = config.data_dir / "media"
+media.mkdir(parents=True, exist_ok=True)
+app.mount("/media", StaticFiles(directory=media), name="media")
+
+if DIST.exists():
+    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+    @app.get("/{path:path}")
+    def spa(path: str):
+        file = DIST / path
+        if path and file.is_file() and DIST in file.resolve().parents:
+            return FileResponse(file)
+        return FileResponse(DIST / "index.html")

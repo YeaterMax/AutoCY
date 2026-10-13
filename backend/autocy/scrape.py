@@ -1,0 +1,115 @@
+"""One scrape run: discover sources, fetch every enabled source, store, refresh saved listings."""
+
+import asyncio
+import logging
+import time
+from typing import Any
+
+from . import discovery
+from .config import config
+from .db import DB
+from .models import Listing
+from .monid import BudgetExceeded, Monid, MonidError
+from .sources import bazaraki, browser, fb_marketplace, social, telegram
+from .sources.base import Context
+
+log = logging.getLogger("autocy")
+_lock = asyncio.Lock()
+
+
+def is_running() -> bool:
+    return _lock.locked()
+
+
+async def _source(ctx: Context, name: str) -> list[Listing]:
+    if name == "bazaraki":
+        return await bazaraki.scrape(ctx, config.bazaraki_max_pages, config.bazaraki_browser)
+    if name == "fb_marketplace":
+        return await fb_marketplace.scrape(ctx, config.marketplace_cities)
+    if name == "telegram":
+        return await telegram.scrape(ctx)
+    if name == "fb_groups":
+        return await social.scrape_fb_groups(ctx)
+    if name == "instagram":
+        return await social.scrape_instagram(ctx)
+    raise ValueError(f"unknown source {name}")
+
+
+async def refresh_saved(ctx: Context) -> dict[str, int]:
+    """Re-check saved listings for price changes and sold/removed status."""
+    counts = {"checked": 0, "price": 0, "status": 0}
+    for item in ctx.db.saved_listings():
+        if item["status"] in ("sold", "removed"):
+            continue
+        fresh = None
+        try:
+            if item["source"] == "bazaraki":
+                html = await browser.fetch(item["url"], ready=lambda h: "__next_f" in h) if config.bazaraki_browser \
+                    else None
+                html = html or await ctx.monid.fetch_html(item["url"])
+                fresh = bazaraki.parse_detail(html, item["source_id"])
+                if fresh is None and ("404" in html[:5000] or "not found" in html[:20000].lower()):
+                    ctx.db.set_status(item["id"], "removed")
+                    counts["status"] += 1
+            elif item["source"] == "fb_marketplace":
+                html = await ctx.monid.fetch_html(item["url"], wait_ms=3000)
+                fresh = fb_marketplace.parse_item(html, item["source_id"])
+        except BudgetExceeded:
+            break
+        except MonidError as e:
+            ctx.note(f"saved: {item['url']} failed: {e}")
+            continue
+        counts["checked"] += 1
+        if fresh:
+            result = ctx.db.upsert(fresh)
+            if result in counts:
+                counts[result] += 1
+    return counts
+
+
+async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None) -> dict[str, Any]:
+    if _lock.locked():
+        return {"status": "already running"}
+    async with _lock:
+        run_id = db.start_run(trigger)
+        monid = Monid(config.monid_budget)
+        ctx = Context(db=db, monid=monid)
+        summary: dict[str, Any] = {"sources": {}}
+        status = "ok"
+        try:
+            try:
+                await discovery.discover(ctx)
+            except Exception as e:
+                ctx.note(f"discovery failed: {e}")
+            for name in sources or config.sources:
+                started = time.time()
+                stats = {"found": 0, "new": 0, "price": 0, "status": 0}
+                try:
+                    listings = await _source(ctx, name)
+                    for l in listings:
+                        stats["found"] += 1
+                        result = db.upsert(l)
+                        if result in stats:
+                            stats[result] += 1
+                except BudgetExceeded as e:
+                    ctx.note(f"{name}: {e}")
+                    stats["error"] = "budget reached"
+                except Exception as e:
+                    log.exception("source %s failed", name)
+                    stats["error"] = str(e)[:300]
+                    status = "partial"
+                stats["seconds"] = round(time.time() - started)
+                summary["sources"][name] = stats
+            try:
+                summary["saved"] = await refresh_saved(ctx)
+            except Exception as e:
+                ctx.note(f"saved refresh failed: {e}")
+            summary["purged"] = db.purge()
+            summary["sources_disabled"] = db.prune_channels()
+        finally:
+            await browser.close()
+            await monid.close()
+            summary["notes"] = ctx.notes[-30:]
+            summary["cost_usd"] = round(monid.spent, 4)
+            db.finish_run(run_id, status, summary, monid.spent)
+        return {"status": status, **summary}

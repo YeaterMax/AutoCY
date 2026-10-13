@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# One-time setup for an Ubuntu 22.04/24.04 server. Run as root:
+#   bash <(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+#     https://raw.githubusercontent.com/YeaterMax/AutoCY/main/deploy/install.sh)
+# Re-running it is safe; it updates the code and keeps your settings.
+set -euo pipefail
+
+REPO="YeaterMax/AutoCY"
+BRANCH="${BRANCH:-main}"
+APP=/opt/autocy
+ENV_FILE=/etc/autocy.env
+DATA=/var/lib/autocy
+
+[ "$(id -u)" = 0 ] || { echo "Run as root (sudo -i first)."; exit 1; }
+ask() { local v; read -r -p "$1" v </dev/tty; echo "$v"; }
+ask_secret() { local v; read -r -s -p "$1" v </dev/tty; echo >&2; echo "$v"; }
+
+echo "==> Packages"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+apt-get install -y -q git curl gpg python3-venv python3-pip debian-keyring debian-archive-keyring apt-transport-https ufw
+if ! command -v caddy >/dev/null; then
+  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+  apt-get update -q && apt-get install -y -q caddy
+fi
+
+if ! command -v node >/dev/null || ! node -v | grep -qE '^v(1[89]|[2-9][0-9])'; then
+  curl -fsSL https://deb.nodesource.com/setup_20.x | bash - >/dev/null
+  apt-get install -y -q nodejs
+fi
+
+echo "==> Swap (keeps the headless browser from running out of memory on 2 GB)"
+if ! swapon --show | grep -q /swapfile; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  grep -q /swapfile /etc/fstab || echo "/swapfile none swap sw 0 0" >> /etc/fstab
+fi
+
+echo "==> Code"
+id autocy >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin autocy
+mkdir -p "$DATA" && chown autocy:autocy "$DATA"
+if [ ! -d "$APP/.git" ]; then
+  TOKEN="${GH_TOKEN:-$(ask_secret 'GitHub read-only token for the repo: ')}"
+  git clone --branch "$BRANCH" "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "$APP"
+else
+  git -C "$APP" fetch -q origin "$BRANCH" && git -C "$APP" checkout -q "$BRANCH" && git -C "$APP" reset -q --hard "origin/$BRANCH"
+fi
+
+echo "==> Settings"
+if [ ! -f "$ENV_FILE" ]; then
+  PASSWORD=$(ask_secret 'Choose a password for the app: ')
+  MONID=$(ask_secret 'Monid API key (from app.monid.ai/access/api-keys): ')
+  echo "Telegram (optional now, needed for groups and search). Create an app at https://my.telegram.org -> API development tools."
+  TG_ID=$(ask 'Telegram api_id (Enter to skip): ')
+  TG_HASH=""
+  [ -n "$TG_ID" ] && TG_HASH=$(ask_secret 'Telegram api_hash: ')
+  umask 077
+  cat > "$ENV_FILE" <<EOF
+AUTOCY_DATA=$DATA
+AUTOCY_PASSWORD=$PASSWORD
+AUTOCY_SECRET=$(openssl rand -hex 32)
+MONID_API_KEY=$MONID
+TELEGRAM_API_ID=$TG_ID
+TELEGRAM_API_HASH=$TG_HASH
+# Max Monid spend per search run, USD.
+AUTOCY_MONID_BUDGET=0.30
+# Default schedule (Cyprus time); change it in the app under Sources.
+AUTOCY_SCHEDULE=09:00,14:00,20:00
+EOF
+  chown root:autocy "$ENV_FILE" && chmod 640 "$ENV_FILE"
+fi
+
+echo "==> Backend"
+python3 -m venv "$APP/.venv"
+"$APP/.venv/bin/pip" install -q --upgrade pip
+"$APP/.venv/bin/pip" install -q -r "$APP/backend/requirements.txt"
+"$APP/.venv/bin/patchright" install-deps chromium >/dev/null
+sudo -u autocy -H env PLAYWRIGHT_BROWSERS_PATH="$DATA/browsers" "$APP/.venv/bin/patchright" install chromium >/dev/null
+
+echo "==> Frontend"
+(cd "$APP/frontend" && npm ci --no-audit --no-fund --loglevel=error && npm run build >/dev/null)
+
+echo "==> Service"
+cat > /etc/systemd/system/autocy.service <<EOF
+[Unit]
+Description=AutoCY
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=autocy
+EnvironmentFile=$ENV_FILE
+Environment=PLAYWRIGHT_BROWSERS_PATH=$DATA/browsers
+WorkingDirectory=$APP/backend
+ExecStart=$APP/.venv/bin/python -m autocy serve --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /usr/local/bin/autocy <<EOF
+#!/bin/sh
+# Run an AutoCY command as the service user, e.g.: autocy telegram-login | autocy scrape | autocy backfill
+set -a; . $ENV_FILE; set +a
+export PLAYWRIGHT_BROWSERS_PATH=$DATA/browsers
+cd $APP/backend && exec sudo -E -u autocy $APP/.venv/bin/python -m autocy "\$@"
+EOF
+chmod +x /usr/local/bin/autocy
+systemctl daemon-reload
+systemctl enable -q autocy
+systemctl restart autocy
+
+echo "==> HTTPS"
+IP=$(curl -fsS https://api.ipify.org || hostname -I | awk '{print $1}')
+HOST="${DOMAIN:-$(echo "$IP" | tr . -).sslip.io}"
+cat > /etc/caddy/Caddyfile <<EOF
+$HOST {
+    encode gzip
+    reverse_proxy 127.0.0.1:8000
+}
+EOF
+systemctl reload caddy || systemctl restart caddy
+ufw allow OpenSSH >/dev/null && ufw allow 80 >/dev/null && ufw allow 443 >/dev/null && ufw --force enable >/dev/null
+
+echo
+echo "AutoCY is running at:  https://$HOST"
+echo "Open it on your phone and use 'Add to Home Screen'."
+echo "Next steps (optional):"
+echo "  autocy telegram-login    # connect the Telegram account (asks for phone + code)"
+echo "  autocy backfill          # load all current Bazaraki ads once"
+echo "  autocy scrape            # run a search right now"
