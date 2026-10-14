@@ -25,7 +25,8 @@ async def _source(ctx: Context, name: str) -> list[Listing]:
     if name == "bazaraki":
         return await bazaraki.scrape(ctx, config.bazaraki_max_pages, config.bazaraki_browser)
     if name == "fb_marketplace":
-        return await fb_marketplace.scrape(ctx, config.marketplace_cities)
+        return await fb_marketplace.scrape(ctx, config.marketplace_center, config.marketplace_radius_km,
+                                           config.marketplace_max_pages)
     if name == "telegram":
         return await telegram.scrape(ctx)
     if name == "fb_groups":

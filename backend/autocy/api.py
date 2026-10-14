@@ -140,7 +140,7 @@ def facets(_: None = Depends(auth)):
 @app.get("/api/status")
 async def status(_: None = Depends(auth)):
     balance = None
-    m = Monid(0)
+    m = Monid()
     try:
         balance = await m.balance()
     except Exception as e:

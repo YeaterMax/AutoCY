@@ -10,7 +10,7 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
                                     │ scheduler: up to 5 searches a day + "Search now"
                                     └─ scrape.run()
                                          ├─ bazaraki        free stealth browser, Monid fallback ($0.0025/page)
-                                         ├─ fb_marketplace  Monid page fetch, logged out ($0.0025/city)
+                                         ├─ fb_marketplace  Monid page fetch, logged out, island-wide ($0.0025/page)
                                          ├─ telegram        free: t.me/s previews, or the account (groups + search)
                                          ├─ fb_groups       Monid/Apify, per post (~$0.0026)
                                          └─ instagram       Monid/Apify, per post (~$0.0014)
@@ -23,7 +23,9 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
 - `parse.py` turns free-text posts (English, Greek, Russian, Greeklish) into make/model/year/price/mileage/etc.
 - Saved listings are re-checked on every run for price changes and sold/removed status (Bazaraki, Marketplace).
 - Northern Cyprus listings are filtered out.
-- Monid spend per run is capped (`AUTOCY_MONID_BUDGET`, default $0.30).
+- Marketplace uses one island-wide feed (`AUTOCY_FB_CENTER`=limassol, `AUTOCY_FB_RADIUS`=200 km). When a page is
+  entirely newer than the last visit, it is split into price bands (and bands into halves) so nothing is missed.
+- Monid spend is tracked per run and per month (Sources page). There is no cap unless `AUTOCY_MONID_BUDGET` is set.
 
 ## Server setup
 

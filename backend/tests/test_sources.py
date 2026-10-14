@@ -107,3 +107,46 @@ def test_db_upsert_tracks_price_and_keeps_fields(tmp_path):
     assert res["total"] == 1  # gearbox unknown is kept when include_unknown
     res = db.search({"make": ["Toyota"], "gearbox": ["Manual"], "include_unknown": False})
     assert res["total"] == 0
+
+
+def test_marketplace_island_feed_and_us_fallback():
+    listings, times, cy = fb_marketplace.parse_feed(load("fb_marketplace_island.html.gz"))
+    assert cy > 0.9 and len(times) == 24
+    assert {"Nicosia", "Limassol", "Paphos", "Larnaca"} <= {l.district for l in listings}
+    # An unknown town name makes Facebook show US listings; none may get through.
+    listings, times, cy = fb_marketplace.parse_feed(load("fb_marketplace_us_fallback.html.gz"))
+    assert listings == [] and cy < 0.1
+
+
+def test_marketplace_price_band_split():
+    assert fb_marketplace.split((None, None)) == fb_marketplace.BANDS
+    assert fb_marketplace.split((6000, 9000)) == [(6000, 7500), (7500, 9000)]
+    assert fb_marketplace.split((None, 2000)) == [(None, 1000), (1000, 2000)]
+    assert fb_marketplace.split((35000, None)) == [(35000, 70000), (70000, None)]
+    assert fb_marketplace.split((6000, 6800)) == []
+    url = fb_marketplace.feed_url("limassol", 200, (6000, 9000))
+    assert url.endswith("&radius=200&minPrice=6000&maxPrice=9000")
+
+
+async def test_marketplace_splits_only_when_page_overflows(tmp_path, monkeypatch):
+    from autocy.db import DB
+    from autocy.sources.base import Context
+
+    html = load("fb_marketplace_island.html.gz")
+    fetched = []
+
+    class FakeMonid:
+        async def fetch_html(self, url, wait_ms=0):
+            fetched.append(url)
+            return html
+
+    ctx = Context(db=DB(tmp_path / "t.db"), monid=FakeMonid())
+    # First visit: the page spans < 48h, so every band is checked (capped by max_pages).
+    await fb_marketplace.scrape(ctx, "limassol", 200, max_pages=5)
+    assert len(fetched) == 5 and "minPrice" not in fetched[0] and "maxPrice=2000" in fetched[1]
+    # Next visit right after: the page reaches back past our last visit, so one page is enough.
+    fetched.clear()
+    monkeypatch.setattr(fb_marketplace.time, "time", lambda: 10**10)
+    ctx.db.set("fbm_seen:limassol:200:None-None", 0)
+    await fb_marketplace.scrape(ctx, "limassol", 200, max_pages=5)
+    assert len(fetched) == 1

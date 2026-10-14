@@ -32,7 +32,8 @@ Decisions already made with the owner (do not re-open):
 | Viber | Interesting, but **after** the beta works, as an experiment. |
 | Scrape frequency | **At most 5 runs a day**, not necessarily every day. Plus a manual "Search now". |
 | Hosting | Spaceship VPS "Standard 1" (1 vCPU, 2 GB RAM, €4.38/mo), Ubuntu 24.04, Europe. |
-| Paid scraping | [Monid](https://monid.ai) (one API key, many providers). Keep spend low; cap per run. |
+| Paid scraping | [Monid](https://monid.ai) (one API key, many providers). Keep spend low, but **no hard cap**: up to ~$0.10 per search is fine. |
+| Coverage | **The whole (Greek-Cypriot) island**, not a handful of cities. |
 | Telegram | Owner's **secondary** Telegram account, logged in on the server. |
 | Notifications | Later (web push), not in the beta. |
 | Native app | Later (wrap the PWA, e.g. Capacitor). |
@@ -45,8 +46,9 @@ Decisions already made with the owner (do not re-open):
    (written by `deploy/install.sh`). That covers the Monid key, the app password, Telegram api_id/api_hash,
    the Telegram session file, and GitHub tokens. The owner's first Monid key was pasted in a chat and must be
    considered compromised. Make sure it has been rotated.
-2. **Money:** every Monid call goes through `autocy.monid.Monid`, which enforces a per-run budget
-   (`AUTOCY_MONID_BUDGET`, default $0.30). Never bypass it. Before adding a paid call, check its price with
+2. **Money:** every Monid call goes through `autocy.monid.Monid`, which tracks cost per run. The owner does
+   **not** want a hard cap (`AUTOCY_MONID_BUDGET` exists but is unset); the target is ≤ ~$0.10 per search, so
+   design for that and make spend visible instead. Before adding a paid call, check its price with
    `monid inspect -p <provider> -e <endpoint>` and start with tiny limits (3–10 results). Report spend to the
    owner when you test.
 3. **Incremental by default:** every source fetches newest first and stops when it reaches known items
@@ -85,7 +87,7 @@ Key files:
 | `backend/autocy/models.py` | `Listing` dataclass, the one normalised shape every source produces. |
 | `backend/autocy/parse.py` + `vocab.py` | Free text → make/model/year/price/km/engine/fuel/gearbox/body/colour/drivetrain/district. EN/GR/RU/Greeklish. North filter, non-car filter, `plausible_price`. |
 | `backend/autocy/db.py` | Schema, `upsert` (keeps known fields, records price history), `search` (all filters, `include_unknown`), facets, saved, channels, runs, kv. |
-| `backend/autocy/monid.py` | Async Monid client: `run()` (start, poll, download output, track cost, enforce budget), `fetch_html()` (context.dev → mrscraper fallback). |
+| `backend/autocy/monid.py` | Async Monid client: `run()` (start, poll, download output, track cost, optional budget), `fetch_html()` (context.dev → mrscraper fallback). |
 | `backend/autocy/sources/base.py` | `Context` (db, monid, notes), `iter_json_objects` (pull embedded JSON out of HTML), `relative_time`. |
 | `backend/autocy/discovery.py` | Seeds + weekly web search (Monid `search1api`) + Telegram search → `channels` table. |
 | `backend/autocy/scrape.py` | One run: discovery → each source → upsert → refresh saved → purge/prune. Single run at a time (lock). |
@@ -178,7 +180,7 @@ suggestion.
 
 **0.2 First runs**
 - `autocy scrape`, then read the summary JSON. Check each source's `found/new/error` and `cost_usd`.
-- AC: Bazaraki, Marketplace and Telegram channels return listings. The run's cost is under $0.30, and the
+- AC: Bazaraki, Marketplace and Telegram channels return listings. The run's cost is about $0.10 or less, and the
   Sources page shows the run with its cost.
 
 **0.3 Bazaraki for free (stealth browser)**
@@ -261,9 +263,13 @@ Sources page (new platform `website`).
 `/cleansyntax/facebook-profile-posts-scraper` (check prices). Discover dealer pages via web search. Rotate a
 few per run, as with groups.
 
-**3.4 Marketplace coverage.** Add more cities and suburbs (e.g. `ayianapa`, `paralimni`, `polis`), plus keyword
-searches (`/marketplace/{city}/search?query=toyota&category=vehicles` style; verify the URL format), still at
-$0.0025/page. Measure how many new listings each page adds; drop low-yield pages.
+**3.4 Marketplace coverage (island-wide, built).** One feed centred on Limassol with `radius=200` covers every
+district (verified). Logged out, each page shows the newest ~24 items, so `fb_marketplace.scrape` splits the feed
+into price bands (`minPrice`/`maxPrice`, verified to work) whenever a page is entirely newer than the previous
+visit, and halves bands that still overflow (max `AUTOCY_FB_MAX_PAGES`, default 24). **Never use town slugs
+Facebook doesn't know** (e.g. `paralimni`, `polis`): they silently fall back to US listings. `parse_feed`
+discards any page that is mostly outside Cyprus. To do: measure on the server how many bands a typical run
+needs, and whether listings without a price (excluded by bands) are being missed.
 
 **3.5 Facebook Marketplace, logged in (only if logged-out coverage turns out too thin).** A secondary Facebook
 account in a persistent browser profile on the server, scrolling the vehicles feed. This carries account-ban
@@ -323,15 +329,15 @@ risk, and datacenter IPs are suspicious to Facebook. Discuss with the owner befo
 | Item | Per run (incremental) | Notes |
 |---|---|---|
 | Bazaraki | $0 (browser) or ~$0.005–0.01 (1–4 pages via Monid) | backfill once ≈ $0.50 |
-| Marketplace | ~$0.0125 (5 cities) + retries | +$0.0025 per extra page |
+| Marketplace | $0.0025 (1 island-wide page) up to ~$0.06 (24 pages, first run or busy periods) | splits only when needed |
 | FB groups | ~$0.09 (4 groups × 8 posts, rotating) | biggest variable cost |
 | Instagram | ~$0.035 (3 accounts/hashtags × 8 posts, rotating) | |
 | Telegram | $0 | |
 | Discovery | ~$0.011 a week | |
-| **Total** | **≈ $0.05–0.15 per run** → **$3–15/month** at up to 5 runs/day | plus server €4.38/mo |
+| **Total** | **≈ $0.05–0.12 per run** → **$3–15/month** at up to 5 runs/day | plus server €4.38/mo |
 
-The per-run cap is `AUTOCY_MONID_BUDGET` (default $0.30); sources run in order and stop when the cap is
-reached. Rotation sizes are set in `social.py` (`per_run`, `posts`).
+No hard cap (owner's choice). If a cap is ever wanted, set `AUTOCY_MONID_BUDGET`; sources then run in order
+and stop when it is reached. Rotation sizes are set in `social.py` (`per_run`, `posts`).
 
 ---
 

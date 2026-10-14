@@ -62,8 +62,8 @@ AUTOCY_SECRET=$(openssl rand -hex 32)
 MONID_API_KEY=$MONID
 TELEGRAM_API_ID=$TG_ID
 TELEGRAM_API_HASH=$TG_HASH
-# Max Monid spend per search run, USD.
-AUTOCY_MONID_BUDGET=0.30
+# Optional cap on Monid spend per search run in USD (unset = no cap; spend is shown in the app).
+#AUTOCY_MONID_BUDGET=
 # Default schedule (Cyprus time); change it in the app under Sources.
 AUTOCY_SCHEDULE=09:00,14:00,20:00
 EOF

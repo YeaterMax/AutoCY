@@ -73,7 +73,7 @@ async def _backfill(db, pages: int) -> None:
     from .sources import bazaraki, browser
     from .sources.base import Context
 
-    m = Monid(budget_usd=max(config.monid_budget, 0.003 * pages + 0.05))
+    m = Monid(config.monid_budget)
     ctx = Context(db=db, monid=m)
     use_browser = config.bazaraki_browser
     total = 0

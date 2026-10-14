@@ -16,14 +16,17 @@ class Config:
     secret: str = field(default_factory=lambda: os.environ.get("AUTOCY_SECRET", "dev-secret"))
     monid_key: str = field(default_factory=lambda: os.environ.get("MONID_API_KEY", ""))
     monid_url: str = field(default_factory=lambda: os.environ.get("MONID_URL", "https://api.monid.ai"))
-    # Hard cap on Monid spend per scrape run, in USD.
-    monid_budget: float = field(default_factory=lambda: float(os.environ.get("AUTOCY_MONID_BUDGET", "0.30")))
+    # Optional cap on Monid spend per scrape run, in USD. Unset = no cap (spend is still tracked).
+    monid_budget: float | None = field(default_factory=lambda: float(os.environ["AUTOCY_MONID_BUDGET"])
+                                       if os.environ.get("AUTOCY_MONID_BUDGET") else None)
     telegram_api_id: int = field(default_factory=lambda: int(os.environ.get("TELEGRAM_API_ID", "0") or 0))
     telegram_api_hash: str = field(default_factory=lambda: os.environ.get("TELEGRAM_API_HASH", ""))
     sources: list[str] = field(default_factory=lambda: _list(
         "AUTOCY_SOURCES", "bazaraki,fb_marketplace,telegram,instagram,fb_groups"))
-    marketplace_cities: list[str] = field(default_factory=lambda: _list(
-        "AUTOCY_FB_CITIES", "nicosia,limassol,larnaca,paphos,famagusta"))
+    # Marketplace: one island-wide feed (centre + radius in km), split into price bands when busy.
+    marketplace_center: str = field(default_factory=lambda: os.environ.get("AUTOCY_FB_CENTER", "limassol"))
+    marketplace_radius_km: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_FB_RADIUS", "200")))
+    marketplace_max_pages: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_FB_MAX_PAGES", "24")))
     # Bazaraki: try a free stealth browser first, then pay Monid if Cloudflare blocks it.
     bazaraki_browser: bool = field(default_factory=lambda: os.environ.get("AUTOCY_BAZARAKI_BROWSER", "1") == "1")
     bazaraki_max_pages: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_BAZARAKI_PAGES", "5")))

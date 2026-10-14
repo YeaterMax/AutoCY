@@ -22,7 +22,7 @@ class BudgetExceeded(MonidError):
 
 
 class Monid:
-    def __init__(self, budget_usd: float):
+    def __init__(self, budget_usd: Optional[float] = None):
         self.budget = budget_usd
         self.spent = 0.0
         headers = {"Authorization": f"Bearer {config.monid_key or 'injected-by-proxy'}"}
@@ -50,7 +50,7 @@ class Monid:
     async def run(self, provider: str, endpoint: str, *, body: Optional[dict] = None,
                   query: Optional[dict] = None, estimate: float = 0.01, timeout: float = 240) -> Any:
         """Start a run, wait for it, and return its output (downloading it if stored remotely)."""
-        if self.spent + estimate > self.budget:
+        if self.budget is not None and self.spent + estimate > self.budget:
             raise BudgetExceeded(f"Monid budget of ${self.budget:.2f} for this run reached")
         payload: dict[str, Any] = {"provider": provider, "endpoint": endpoint}
         inputs = {k: v for k, v in (("body", body), ("queryParams", query)) if v}
