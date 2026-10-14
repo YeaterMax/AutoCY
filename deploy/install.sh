@@ -121,7 +121,11 @@ $HOST {
 }
 EOF
 systemctl reload caddy || systemctl restart caddy
-ufw allow OpenSSH >/dev/null && ufw allow 80 >/dev/null && ufw allow 443 >/dev/null && ufw --force enable >/dev/null
+# Keep SSH reachable on whatever port(s) sshd actually uses (some hosts use e.g. 22022, not 22).
+SSH_PORTS=$( (sshd -T 2>/dev/null | awk '/^port /{print $2}'; ss -Htlnp 2>/dev/null | awk '/sshd/{n=split($4,a,":"); print a[n]}') | sort -u)
+for p in ${SSH_PORTS:-22}; do ufw allow "$p/tcp" >/dev/null; done
+ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && ufw --force enable >/dev/null
+echo "Firewall: allowing SSH on port(s) ${SSH_PORTS:-22}, plus 80 and 443"
 
 echo
 echo "AutoCY is running at:  https://$HOST"
