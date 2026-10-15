@@ -58,7 +58,7 @@ if [ ! -f "$ENV_FILE" ]; then
   TG_ID=$(ask 'Telegram api_id (Enter to skip): ')
   TG_HASH=""
   [ -n "$TG_ID" ] && TG_HASH=$(ask_secret 'Telegram api_hash: ')
-  umask 077
+  install -m 640 -o root -g autocy /dev/null "$ENV_FILE"
   cat > "$ENV_FILE" <<EOF
 AUTOCY_DATA=$DATA
 AUTOCY_PASSWORD=$PASSWORD
@@ -74,15 +74,18 @@ EOF
   chown root:autocy "$ENV_FILE" && chmod 640 "$ENV_FILE"
 fi
 
+umask 022
 echo "==> Backend"
 python3 -m venv "$APP/.venv"
 "$APP/.venv/bin/pip" install -q --upgrade pip
 "$APP/.venv/bin/pip" install -q -r "$APP/backend/requirements.txt"
+chmod -R a+rX "$APP"  # earlier runs may have left the venv unreadable for the service user
 "$APP/.venv/bin/patchright" install-deps chromium >/dev/null
 sudo -u autocy -H env PLAYWRIGHT_BROWSERS_PATH="$DATA/browsers" "$APP/.venv/bin/patchright" install chromium >/dev/null
 
 echo "==> Frontend"
 (cd "$APP/frontend" && npm ci --no-audit --no-fund --loglevel=error && npm run build >/dev/null)
+chmod -R a+rX "$APP"
 
 echo "==> Service"
 cat > /etc/systemd/system/autocy.service <<EOF
