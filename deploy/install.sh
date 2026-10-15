@@ -13,7 +13,8 @@ DATA=/var/lib/autocy
 
 [ "$(id -u)" = 0 ] || { echo "Run as root (sudo -i first)."; exit 1; }
 ask() { local v; read -r -p "$1" v </dev/tty; echo "$v"; }
-ask_secret() { local v; read -r -s -p "$1" v </dev/tty; echo >&2; echo "$v"; }
+# Visible input on purpose: hidden prompts confuse people pasting into web consoles. Clear the screen after.
+ask_secret() { local v; read -r -p "$1" v </dev/tty; echo "$v"; }
 
 echo "==> Packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -40,8 +41,11 @@ echo "==> Code"
 id autocy >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin autocy
 mkdir -p "$DATA" && chown autocy:autocy "$DATA"
 if [ ! -d "$APP/.git" ]; then
-  TOKEN="${GH_TOKEN:-$(ask_secret 'GitHub read-only token for the repo: ')}"
-  git clone --branch "$BRANCH" "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "$APP"
+  # Public repo: no token needed. Private repo: use GH_TOKEN or ask for one.
+  if ! GIT_TERMINAL_PROMPT=0 git clone -q --branch "$BRANCH" "https://github.com/${REPO}.git" "$APP" 2>/dev/null </dev/null; then
+    TOKEN="${GH_TOKEN:-$(ask_secret 'GitHub read-only token for the repo: ')}"
+    git clone --branch "$BRANCH" "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "$APP"
+  fi
 else
   git -C "$APP" fetch -q origin "$BRANCH" && git -C "$APP" checkout -q "$BRANCH" && git -C "$APP" reset -q --hard "origin/$BRANCH"
 fi
@@ -127,9 +131,11 @@ for p in ${SSH_PORTS:-22}; do ufw allow "$p/tcp" >/dev/null; done
 ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && ufw --force enable >/dev/null
 echo "Firewall: allowing SSH on port(s) ${SSH_PORTS:-22}, plus 80 and 443"
 
-echo
+clear
 echo "AutoCY is running at:  https://$HOST"
+echo "Firewall: SSH port(s) ${SSH_PORTS:-22}, plus 80 and 443 are open"
 echo "Open it on your phone and use 'Add to Home Screen'."
+echo
 echo "Next steps (optional):"
 echo "  autocy telegram-login    # connect the Telegram account (asks for phone + code)"
 echo "  autocy backfill          # load all current Bazaraki ads once"
