@@ -17,6 +17,11 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
 ```
 
 - Each run only fetches what is new since the last run (newest first, stop at known listings).
+- Once a week (`AUTOCY_SWEEP_DAYS`) a run does a **full sweep**: every Bazaraki page (~205) and every Marketplace
+  price slice (split until each fits on one page, up to `AUTOCY_FB_SWEEP_PAGES`). After a complete sweep, listings
+  that were not seen are marked removed (sold). `autocy backfill` runs both sweeps immediately.
+- Every Facebook group, Instagram account and Telegram channel is read on every run; a newly found one is read
+  back `AUTOCY_BACKFILL_DAYS` (30). Social posts older than `AUTOCY_SOCIAL_MAX_AGE_DAYS` (45) are hidden as stale.
 - `discovery.py` finds new Telegram channels, Facebook groups and Instagram dealers weekly (web search via
   Monid, plus Telegram's own search when the account is connected). Sources with no car ads after 3 checks are
   switched off automatically.

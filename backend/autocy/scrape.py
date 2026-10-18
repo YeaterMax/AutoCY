@@ -21,12 +21,35 @@ def is_running() -> bool:
     return _lock.locked()
 
 
-async def _source(ctx: Context, name: str) -> list[Listing]:
+SWEPT = ("bazaraki", "fb_marketplace")
+
+
+def sweep_due(db: DB, source: str) -> bool:
+    last = db.get(f"sweep:{source}", 0)
+    tried = db.get(f"sweep_try:{source}", 0)
+    now = time.time()
+    # A failed sweep is retried after a day rather than on every run.
+    return now - last > config.sweep_days * 86400 and now - tried > 86400
+
+
+async def _source(ctx: Context, name: str, force_sweep: bool = False) -> list[Listing]:
+    sweep = name in SWEPT and (force_sweep or sweep_due(ctx.db, name))
+    if sweep:
+        ctx.db.set(f"sweep_try:{name}", int(time.time()))
+    started = int(time.time())
     if name == "bazaraki":
+        if sweep:
+            listings, complete = await bazaraki.sweep(ctx, config.bazaraki_browser, config.concurrency)
+            ctx.sweeps[name] = (started, complete)
+            return listings
         return await bazaraki.scrape(ctx, config.bazaraki_max_pages, config.bazaraki_browser)
     if name == "fb_marketplace":
-        return await fb_marketplace.scrape(ctx, config.marketplace_center, config.marketplace_radius_km,
-                                           config.marketplace_max_pages)
+        pages = config.marketplace_sweep_pages if sweep else config.marketplace_max_pages
+        listings, complete = await fb_marketplace.scrape(ctx, config.marketplace_center, config.marketplace_radius_km,
+                                                         pages, sweep=sweep, concurrency=config.concurrency)
+        if sweep:
+            ctx.sweeps[name] = (started, complete)
+        return listings
     if name == "telegram":
         return await telegram.scrape(ctx)
     if name == "fb_groups":
@@ -68,7 +91,8 @@ async def refresh_saved(ctx: Context) -> dict[str, int]:
     return counts
 
 
-async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None) -> dict[str, Any]:
+async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None,
+              force_sweep: bool = False) -> dict[str, Any]:
     if _lock.locked():
         return {"status": "already running"}
     async with _lock:
@@ -86,12 +110,22 @@ async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None)
                 started = time.time()
                 stats = {"found": 0, "new": 0, "price": 0, "status": 0}
                 try:
-                    listings = await _source(ctx, name)
-                    for l in listings:
+                    listings = await _source(ctx, name, force_sweep)
+                    for l in {l.source_id: l for l in listings}.values():
                         stats["found"] += 1
                         result = db.upsert(l)
                         if result in stats:
                             stats[result] += 1
+                    if name in ctx.sweeps:
+                        swept_at, complete = ctx.sweeps[name]
+                        stats["sweep"] = "complete" if complete else "incomplete"
+                        if complete:
+                            removed = db.mark_unseen(name, swept_at, stats["found"])
+                            if removed < 0:
+                                ctx.note(f"{name}: sweep saw too few listings; not marking anything removed")
+                            else:
+                                stats["removed"] = removed
+                            db.set(f"sweep:{name}", int(time.time()))
                 except BudgetExceeded as e:
                     ctx.note(f"{name}: {e}")
                     stats["error"] = "budget reached"
@@ -105,6 +139,7 @@ async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None)
                 summary["saved"] = await refresh_saved(ctx)
             except Exception as e:
                 ctx.note(f"saved refresh failed: {e}")
+            summary["expired"] = db.expire_social(config.social_max_age_days)
             summary["purged"] = db.purge()
             summary["sources_disabled"] = db.prune_channels()
         finally:

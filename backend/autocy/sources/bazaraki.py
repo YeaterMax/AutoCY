@@ -1,5 +1,6 @@
 """Bazaraki cars. Pages embed the adverts as JSON (Next.js flight data), sorted newest first."""
 
+import asyncio
 import json
 import re
 from typing import Optional
@@ -111,6 +112,59 @@ async def scrape(ctx: Context, max_pages: int, use_browser: bool) -> list[Listin
             break
         use_browser = use_browser and browser.last_ok
     return out
+
+
+def page_url(page: int) -> str:
+    return LIST_URL if page == 1 else f"{LIST_URL}?page={page}"
+
+
+_COUNT = re.compile(r'"listing_type":"[a-z]+","count":(\d+)')
+PAGE_SIZE = 60
+
+
+def total_count(html: str) -> Optional[int]:
+    m = _COUNT.search(_flight_text(html))
+    return int(m.group(1)) if m else None
+
+
+async def sweep(ctx: Context, use_browser: bool, concurrency: int, max_pages: int = 400) -> tuple[list[Listing], bool]:
+    """Read every results page (all ~12k cars). Returns (listings, complete).
+
+    Page 1 states the total number of ads, which gives the number of pages. Pages are fetched in parallel
+    batches through Monid, or one by one with the free browser when it gets past Cloudflare.
+    """
+    found: dict[str, Listing] = {}
+    first = await _fetch(ctx, page_url(1), use_browser)
+    use_browser = use_browser and browser.last_ok
+    count = total_count(first)
+    if not count:
+        ctx.note("bazaraki: could not read the total number of ads; sweep skipped")
+        return [], False
+    pages = min(max_pages, -(-count // PAGE_SIZE) + 1)
+    for l in parse_page(first):
+        found.setdefault(l.source_id, l)
+    failed: list[int] = []
+    todo = list(range(2, pages + 1))
+    for attempt in range(2):  # second pass retries pages that failed
+        while todo:
+            batch, todo = todo[:1 if use_browser else concurrency], todo[1 if use_browser else concurrency:]
+            if use_browser:
+                htmls: list = [await _fetch(ctx, page_url(batch[0]), True)]
+                use_browser = browser.last_ok
+            else:
+                htmls = await asyncio.gather(*[ctx.monid.fetch_html(page_url(p)) for p in batch],
+                                             return_exceptions=True)
+            for p, html in zip(batch, htmls):
+                listings = [] if isinstance(html, BaseException) else parse_page(html)
+                if not listings:
+                    failed.append(p)
+                for l in listings:
+                    found.setdefault(l.source_id, l)
+        todo, failed = failed, []
+    complete = not todo and len(found) >= count * 0.9
+    ctx.note(f"bazaraki: swept {pages} pages, {len(found)} of {count} ads"
+             + ("" if complete else f" (incomplete, {len(todo)} pages failed)"))
+    return list(found.values()), complete
 
 
 def parse_detail(html: str, source_id: str) -> Optional[Listing]:

@@ -1,12 +1,18 @@
 """Facebook groups and Instagram, through Monid's Apify scrapers (charged per post)."""
 
+import asyncio
+import logging
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from .. import parse
+from ..config import config
 from ..models import Listing
+from ..monid import BudgetExceeded
 from .base import Context
+
+log = logging.getLogger("autocy")
 
 
 def _iso(ts: Optional[str]) -> Optional[int]:
@@ -55,21 +61,43 @@ def fb_post_to_listing(p: dict) -> Optional[Listing]:
         channel=p.get("groupTitle"), posted_at=_iso(p.get("time")), location=p.get("location"))
 
 
-async def scrape_fb_groups(ctx: Context, per_run: int = 4, posts: int = 8) -> list[Listing]:
-    groups = sorted(ctx.db.channels("fb_group"), key=lambda c: c["last_checked"] or 0)[:per_run]
+async def _each(channels: list[dict], concurrency: int, fn) -> list[Listing]:
+    """Run fn(channel) for every channel, a few at a time; one failing channel doesn't stop the others."""
+    sem = asyncio.Semaphore(concurrency)
     out: list[Listing] = []
-    for g in groups:
+
+    async def one(ch: dict) -> None:
+        async with sem:
+            try:
+                out.extend(await fn(ch))
+            except BudgetExceeded:
+                raise
+            except Exception as e:
+                log.info("%s %s failed: %s", ch["platform"], ch["handle"], e)
+
+    await asyncio.gather(*[one(ch) for ch in channels])
+    return out
+
+
+def _limit(ch: dict, first: int, later: int) -> int:
+    """First visit reads back `backfill_days` (up to `first` posts); later visits only what is new."""
+    return later if ch.get("last_checked") else first
+
+
+async def scrape_fb_groups(ctx: Context, concurrency: int = 4) -> list[Listing]:
+    async def group(g: dict) -> list[Listing]:
+        posts = _limit(g, first=150, later=40)
         items = await ctx.monid.run("apify", "/apify/facebook-groups-scraper", estimate=0.001 + 0.0026 * posts,
-                                    timeout=300, body={"startUrls": [{"url": g["handle"]}], "resultsLimit": posts,
+                                    timeout=600, body={"startUrls": [{"url": g["handle"]}], "resultsLimit": posts,
                                                        "viewOption": "CHRONOLOGICAL",
-                                                       "onlyPostsNewerThan": _since(g, 3)})
+                                                       "onlyPostsNewerThan": _since(g, config.backfill_days)})
         found = [l for p in items or [] if isinstance(p, dict) and (l := fb_post_to_listing(p))]
         title = next((p.get("groupTitle") for p in items or [] if isinstance(p, dict) and p.get("groupTitle")), "")
         ctx.db.update_channel("fb_group", g["handle"], last_checked=int(time.time()), hits=g["hits"] + len(found),
-                              checks=g["checks"] + 1,
-                              **({"title": title} if title else {}))
-        out += found
-    return out
+                              checks=g["checks"] + 1, **({"title": title} if title else {}))
+        return found
+
+    return await _each(ctx.db.channels("fb_group"), concurrency, group)
 
 
 # --- Instagram ---------------------------------------------------------------
@@ -88,20 +116,21 @@ def ig_url(ch: dict) -> str:
     return f"https://www.instagram.com/{ch['handle'].lstrip('@')}/"
 
 
-async def scrape_instagram(ctx: Context, per_run: int = 3, posts: int = 8) -> list[Listing]:
-    chans = sorted(ctx.db.channels("instagram"), key=lambda c: c["last_checked"] or 0)[:per_run]
-    out: list[Listing] = []
-    for ch in chans:
+async def scrape_instagram(ctx: Context, concurrency: int = 4) -> list[Listing]:
+    async def account(ch: dict) -> list[Listing]:
+        posts = _limit(ch, first=40, later=15)
         items = await ctx.monid.run("apify", "/apify/instagram-api-scraper", estimate=0.001 + 0.0014 * posts,
-                                    timeout=300, body={"directUrls": [ig_url(ch)], "resultsType": "posts",
-                                                       "resultsLimit": posts, "onlyPostsNewerThan": _since(ch, 7)})
+                                    timeout=600, body={"directUrls": [ig_url(ch)], "resultsType": "posts",
+                                                       "resultsLimit": posts,
+                                                       "onlyPostsNewerThan": _since(ch, config.backfill_days)})
         found = [l for p in items or [] if isinstance(p, dict) and (l := ig_post_to_listing(p))]
         ctx.db.update_channel("instagram", ch["handle"], last_checked=int(time.time()), hits=ch["hits"] + len(found),
                               checks=ch["checks"] + 1)
-        out += found
         # Accounts that keep posting cars in a hashtag are worth following directly.
         if ch["kind"] == "hashtag":
             for l in found:
                 if l.channel:
                     ctx.db.add_channel("instagram", l.channel, l.channel, "profile")
-    return out
+        return found
+
+    return await _each(ctx.db.channels("instagram"), concurrency, account)

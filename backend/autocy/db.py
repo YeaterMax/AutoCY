@@ -166,11 +166,31 @@ class DB:
     def set_status(self, listing_id: int, status: str) -> None:
         self.execute("UPDATE listings SET status = ? WHERE id = ?", [status, listing_id])
 
-    def purge(self, older_than_days: int = 45) -> int:
-        """Drop listings not seen for a while, unless saved."""
-        cutoff = int(time.time()) - older_than_days * 86400
-        cur = self.execute("DELETE FROM listings WHERE last_seen < ? AND id NOT IN (SELECT listing_id FROM saved)",
-                           [cutoff])
+    def mark_unseen(self, source: str, before: int, seen: int) -> int:
+        """After a complete sweep: anything of `source` not seen since `before` is gone (sold or deleted).
+
+        Refuses when the sweep saw far fewer listings than are currently active (a sign it went wrong).
+        """
+        active = self.query("SELECT COUNT(*) AS n FROM listings WHERE source = ? AND status IN ('active', 'pending')",
+                            [source])[0]["n"]
+        if active and seen < active * 0.7:
+            return -1
+        return self.execute("UPDATE listings SET status = 'removed' WHERE source = ? AND last_seen < ? "
+                            "AND status IN ('active', 'pending')", [source, before]).rowcount
+
+    def expire_social(self, max_age_days: int) -> int:
+        """Social posts can't be re-checked cheaply; after a while assume the car is gone."""
+        cutoff = int(time.time()) - max_age_days * 86400
+        return self.execute("UPDATE listings SET status = 'expired' WHERE source IN ('telegram', 'fb_groups', "
+                            "'instagram') AND status = 'active' AND COALESCE(posted_at, first_seen) < ? "
+                            "AND id NOT IN (SELECT listing_id FROM saved)", [cutoff]).rowcount
+
+    def purge(self) -> int:
+        """Delete listings that are long gone, unless saved."""
+        now = int(time.time())
+        cur = self.execute("DELETE FROM listings WHERE id NOT IN (SELECT listing_id FROM saved) AND ("
+                           "(status IN ('removed', 'expired', 'sold') AND last_seen < ?) OR last_seen < ?)",
+                           [now - 14 * 86400, now - 120 * 86400])
         return cur.rowcount
 
     def search(self, f: dict[str, Any]) -> dict[str, Any]:

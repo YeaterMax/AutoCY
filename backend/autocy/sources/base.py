@@ -16,6 +16,8 @@ class Context:
     db: DB
     monid: Monid
     notes: list[str] = field(default_factory=list)
+    # source -> (sweep start time, completed?) for sources that did a full sweep this run
+    sweeps: dict[str, tuple[int, bool]] = field(default_factory=dict)
 
     def known(self, source: str, source_id: str) -> bool:
         return bool(self.db.query("SELECT 1 FROM listings WHERE source = ? AND source_id = ?", [source, source_id]))

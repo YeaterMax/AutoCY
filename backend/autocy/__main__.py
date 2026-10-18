@@ -16,8 +16,7 @@ def main() -> None:
     s.add_argument("--port", type=int, default=8000)
     r = sub.add_parser("scrape", help="run one scrape now")
     r.add_argument("--source", action="append", help="only this source (repeatable)")
-    b = sub.add_parser("backfill", help="load older Bazaraki pages once (search covers all current ads)")
-    b.add_argument("--pages", type=int, default=210)
+    sub.add_parser("backfill", help="full sweep of Bazaraki and Marketplace now (all current listings)")
     sub.add_parser("discover", help="look for new channels/groups now")
     sub.add_parser("telegram-login", help="log in the Telegram account (interactive)")
     args = p.parse_args()
@@ -38,7 +37,10 @@ def main() -> None:
 
         print(json.dumps(asyncio.run(scrape.run(db, "cli", args.source)), indent=2, ensure_ascii=False))
     elif args.cmd == "backfill":
-        asyncio.run(_backfill(db, args.pages))
+        from . import scrape
+
+        result = asyncio.run(scrape.run(db, "backfill", ["bazaraki", "fb_marketplace"], force_sweep=True))
+        print(json.dumps(result, indent=2, ensure_ascii=False))
     elif args.cmd == "discover":
         from . import discovery
         from .monid import Monid
@@ -66,34 +68,6 @@ def main() -> None:
             await client.disconnect()
 
         asyncio.run(login())
-
-
-async def _backfill(db, pages: int) -> None:
-    from .monid import BudgetExceeded, Monid
-    from .sources import bazaraki, browser
-    from .sources.base import Context
-
-    m = Monid(config.monid_budget)
-    ctx = Context(db=db, monid=m)
-    use_browser = config.bazaraki_browser
-    total = 0
-    try:
-        for page in range(1, pages + 1):
-            url = bazaraki.LIST_URL + (f"?page={page}" if page > 1 else "")
-            try:
-                listings = bazaraki.parse_page(await bazaraki._fetch(ctx, url, use_browser))
-            except BudgetExceeded:
-                break
-            use_browser = use_browser and browser.last_ok
-            if not listings:
-                break
-            for l in listings:
-                db.upsert(l)
-            total += len(listings)
-            print(f"page {page}: {len(listings)} ads (total {total}, cost ${m.spent:.3f})", flush=True)
-    finally:
-        await browser.close()
-        await m.close()
 
 
 if __name__ == "__main__":

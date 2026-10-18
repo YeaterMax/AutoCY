@@ -27,6 +27,16 @@ class Config:
     marketplace_center: str = field(default_factory=lambda: os.environ.get("AUTOCY_FB_CENTER", "limassol"))
     marketplace_radius_km: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_FB_RADIUS", "200")))
     marketplace_max_pages: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_FB_MAX_PAGES", "24")))
+    # Full sweeps (every page of Bazaraki, every price slice of Marketplace) find all current listings and
+    # mark the ones that disappeared as removed. Between sweeps, runs only fetch what is new.
+    sweep_days: float = field(default_factory=lambda: float(os.environ.get("AUTOCY_SWEEP_DAYS", "7")))
+    marketplace_sweep_pages: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_FB_SWEEP_PAGES", "1500")))
+    # Parallel Monid requests during sweeps.
+    concurrency: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_CONCURRENCY", "5")))
+    # Social posts older than this are treated as sold/stale and hidden (saved ones are kept).
+    social_max_age_days: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_SOCIAL_MAX_AGE_DAYS", "45")))
+    # How far back to read a newly discovered Telegram channel / Facebook group / Instagram account.
+    backfill_days: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_BACKFILL_DAYS", "30")))
     # Bazaraki: try a free stealth browser first, then pay Monid if Cloudflare blocks it.
     bazaraki_browser: bool = field(default_factory=lambda: os.environ.get("AUTOCY_BAZARAKI_BROWSER", "1") == "1")
     bazaraki_max_pages: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_BAZARAKI_PAGES", "5")))

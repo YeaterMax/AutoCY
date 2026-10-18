@@ -141,6 +141,8 @@ async def test_marketplace_splits_only_when_page_overflows(tmp_path, monkeypatch
             return html
 
     ctx = Context(db=DB(tmp_path / "t.db"), monid=FakeMonid())
+    newest = max(fb_marketplace.parse_feed(html)[1])
+    monkeypatch.setattr(fb_marketplace.time, "time", lambda: newest + 3600)
     # First visit: the page spans < 48h, so every band is checked (capped by max_pages).
     await fb_marketplace.scrape(ctx, "limassol", 200, max_pages=5)
     assert len(fetched) == 5 and "minPrice" not in fetched[0] and "maxPrice=2000" in fetched[1]
@@ -150,3 +152,44 @@ async def test_marketplace_splits_only_when_page_overflows(tmp_path, monkeypatch
     ctx.db.set("fbm_seen:limassol:200:None-None", 0)
     await fb_marketplace.scrape(ctx, "limassol", 200, max_pages=5)
     assert len(fetched) == 1
+
+
+def test_bazaraki_total_count():
+    assert bazaraki.total_count(load("bazaraki_list.html.gz")) == 12317
+
+
+async def test_bazaraki_sweep_reads_every_page(tmp_path):
+    from autocy.db import DB
+    from autocy.sources.base import Context
+
+    html = load("bazaraki_list.html.gz")
+    pages = []
+
+    class FakeMonid:
+        async def fetch_html(self, url, wait_ms=0):
+            pages.append(url)
+            return html
+
+    ctx = Context(db=DB(tmp_path / "t.db"), monid=FakeMonid())
+    listings, complete = await bazaraki.sweep(ctx, use_browser=False, concurrency=5)
+    assert len(pages) == 207  # 12317 ads / 60 per page, rounded up, plus one
+    # The fake returns the same page every time, so the sweep sees far fewer ads than promised: not complete.
+    assert not complete and listings
+
+
+async def test_marketplace_sweep_splits_every_full_page(tmp_path):
+    from autocy.db import DB
+    from autocy.sources.base import Context
+
+    html = load("fb_marketplace_island.html.gz")
+    fetched = []
+
+    class FakeMonid:
+        async def fetch_html(self, url, wait_ms=0):
+            fetched.append(url)
+            return html  # always a full page, so the sweep keeps splitting until bands are too narrow
+
+    ctx = Context(db=DB(tmp_path / "t.db"), monid=FakeMonid())
+    listings, complete = await fb_marketplace.scrape(ctx, "limassol", 200, max_pages=60, sweep=True)
+    assert len(fetched) == 60 and not complete  # page cap reached
+    assert all("radius=200" in u for u in fetched)

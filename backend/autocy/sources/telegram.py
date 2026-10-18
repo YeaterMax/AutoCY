@@ -107,7 +107,8 @@ def parse_preview(html: str, handle: str) -> list[dict]:
 async def _preview_channel(http: httpx.AsyncClient, ctx: Context, ch: dict) -> list[Listing]:
     handle, cursor = ch["handle"], int(ch["cursor"] or 0)
     out, before, newest = [], None, cursor
-    for _page in range(5 if cursor else 2):
+    oldest_wanted = time.time() - config.backfill_days * 86400
+    for _page in range(30 if cursor else 150):  # first visit: page back `backfill_days`
         url = PREVIEW.format(handle=handle) + (f"?before={before}" if before else "")
         r = await http.get(url)
         if r.status_code != 200:
@@ -129,7 +130,7 @@ async def _preview_channel(http: httpx.AsyncClient, ctx: Context, ch: dict) -> l
                 if l:
                     out.append(l)
         oldest = min(p["id"] for p in posts)
-        if oldest <= cursor:
+        if oldest <= cursor or min((p["posted"] or 0) for p in posts) < oldest_wanted:
             break
         before = oldest
     ctx.db.update_channel("telegram", handle, cursor=str(newest), last_checked=int(time.time()),
@@ -155,7 +156,10 @@ async def _account_channel(client, ctx: Context, ch: dict) -> list[Listing]:
     out, newest = [], cursor
     albums: dict[int, list] = {}
     msgs = []
-    async for msg in client.iter_messages(handle, limit=100 if cursor else 40, min_id=cursor):
+    oldest_wanted = time.time() - config.backfill_days * 86400
+    async for msg in client.iter_messages(handle, limit=1000 if cursor else 3000, min_id=cursor):
+        if msg.date.timestamp() < oldest_wanted:
+            break
         newest = max(newest, msg.id)
         msgs.append(msg)
         if msg.grouped_id:

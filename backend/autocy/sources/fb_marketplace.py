@@ -1,5 +1,6 @@
 """Facebook Marketplace vehicles, logged out, through Monid's page fetcher."""
 
+import asyncio
 import re
 import time
 from typing import Optional
@@ -105,14 +106,14 @@ def parse_feed(html: str) -> tuple[list[Listing], list[int], float]:
 Band = tuple[Optional[int], Optional[int]]
 
 
-def split(band: Band) -> list[Band]:
+def split(band: Band, min_width: int = 1000) -> list[Band]:
     lo, hi = band
     if lo is None and hi is None:
         return list(BANDS)
     if hi is None:
         return [(lo, lo * 2), (lo * 2, None)]
     lo = lo or 0
-    if hi - lo < 1000:
+    if hi - lo < min_width:
         return []
     mid = (lo + hi) // 2 // 100 * 100
     return [(lo or None, mid), (mid, hi)]
@@ -127,31 +128,60 @@ def feed_url(center: str, radius: int, band: Band) -> str:
     return url
 
 
-async def scrape(ctx: Context, center: str, radius: int, max_pages: int) -> list[Listing]:
+async def _fetch_band(ctx: Context, url: str) -> tuple[list[Listing], list[int], float, int]:
+    used = 0
+    listings, times, share = [], [], 1.0
+    for _attempt in range(2):  # logged-out pages sometimes come back as a bare login wall
+        used += 1
+        listings, times, share = parse_feed(await ctx.monid.fetch_html(url, wait_ms=4000))
+        if times:
+            break
+    return listings, times, share, used
+
+
+async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: bool = False,
+                 concurrency: int = 5) -> tuple[list[Listing], bool]:
+    """Read the island-wide vehicles feed, newest first. Returns (listings, complete).
+
+    A logged-out page shows only ~24 listings, so a full page means there may be more: the price range is then
+    split into bands, and bands into halves, until every slice fits on one page. A normal run only splits when
+    the page is entirely newer than the previous visit; a sweep splits every full page to list everything.
+    """
     out: list[Listing] = []
     queue: list[Band] = [(None, None)]
-    pages = 0
+    pages, errors = 0, 0
     while queue and pages < max_pages:
-        band = queue.pop(0)
-        url = feed_url(center, radius, band)
-        listings, times, cy_share = [], [], 1.0
-        for _attempt in range(2):  # logged-out pages sometimes come back as a bare login wall
-            pages += 1
-            listings, times, cy_share = parse_feed(await ctx.monid.fetch_html(url, wait_ms=4000))
-            if times:
-                break
-        if times and cy_share < 0.5:
-            ctx.note(f"fb_marketplace: '{center}' resolved outside Cyprus; set AUTOCY_FB_CENTER to a Cypriot city")
-            break
-        out += listings
-        key = f"fbm_seen:{center}:{radius}:{band[0]}-{band[1]}"
-        since = ctx.db.get(key) or time.time() - FIRST_WINDOW
-        ctx.db.set(key, int(time.time()))
-        if len(times) >= 20 and min(times) > since:
-            queue += split(band)  # the page didn't reach back to our last visit: look closer
+        n = min(concurrency, max_pages - pages)
+        batch, queue = queue[:n], queue[n:]
+        results = await asyncio.gather(*[_fetch_band(ctx, feed_url(center, radius, b)) for b in batch],
+                                       return_exceptions=True)
+        for band, res in zip(batch, results):
+            if isinstance(res, BaseException):
+                errors += 1
+                ctx.note(f"fb_marketplace: {band} failed: {res}")
+                pages += 1
+                continue
+            listings, times, cy_share, used = res
+            pages += used
+            if times and cy_share < 0.5:
+                ctx.note(f"fb_marketplace: '{center}' resolved outside Cyprus; set AUTOCY_FB_CENTER to a Cypriot city")
+                return out, False
+            if not times:
+                errors += 1
+            out += listings
+            key = f"fbm_seen:{center}:{radius}:{band[0]}-{band[1]}"
+            since = ctx.db.get(key) or time.time() - FIRST_WINDOW
+            ctx.db.set(key, int(time.time()))
+            full = len(times) >= 20
+            if full and (sweep or min(times) > since):
+                queue += split(band, min_width=200 if sweep else 1000)
     if queue:
         ctx.note(f"fb_marketplace: stopped at {max_pages} pages with {len(queue)} price bands unchecked")
-    return out
+    complete = not queue and errors == 0
+    if sweep:
+        ctx.note(f"fb_marketplace: sweep read {pages} pages, {len({l.source_id for l in out})} cars"
+                 + ("" if complete else " (incomplete)"))
+    return out, complete
 
 
 def parse_item(html: str, item_id: str) -> Optional[Listing]:
