@@ -188,6 +188,8 @@ def add_channel(body: ChannelBody, _: None = Depends(auth)):
     if body.platform == "telegram":
         handle = handle.split("t.me/")[-1].strip("/@ ").removeprefix("s/")
     kind = "hashtag" if body.platform == "instagram" and handle.startswith("#") else ""
+    if body.platform == "website" and not handle.startswith("http"):
+        handle = "https://" + handle
     db.add_channel(body.platform, handle.lstrip("#@"), handle, kind)
     return {"ok": True}
 

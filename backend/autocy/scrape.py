@@ -10,7 +10,7 @@ from .config import config
 from .db import DB
 from .models import Listing
 from .monid import BudgetExceeded, Monid, MonidError
-from .sources import bazaraki, browser, fb_marketplace, social, telegram
+from .sources import bazaraki, browser, fb_marketplace, social, telegram, websites
 from .sources.base import Context
 
 log = logging.getLogger("autocy")
@@ -56,6 +56,8 @@ async def _source(ctx: Context, name: str, force_sweep: bool = False) -> list[Li
         return await social.scrape_fb_groups(ctx)
     if name == "instagram":
         return await social.scrape_instagram(ctx)
+    if name == "websites":
+        return await websites.scrape(ctx, max_pages=config.website_pages)
     raise ValueError(f"unknown source {name}")
 
 

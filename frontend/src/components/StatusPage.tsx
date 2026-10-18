@@ -120,6 +120,7 @@ export function StatusPage() {
             <option value="telegram">Telegram</option>
             <option value="fb_group">FB group</option>
             <option value="instagram">Instagram</option>
+            <option value="website">Car website</option>
           </select>
           <input className="field" placeholder="Link, @name or #hashtag" value={newCh.handle}
                  onChange={(e) => setNewCh({ ...newCh, handle: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addChannel()} />

@@ -22,7 +22,9 @@ class Config:
     telegram_api_id: int = field(default_factory=lambda: int(os.environ.get("TELEGRAM_API_ID", "0") or 0))
     telegram_api_hash: str = field(default_factory=lambda: os.environ.get("TELEGRAM_API_HASH", ""))
     sources: list[str] = field(default_factory=lambda: _list(
-        "AUTOCY_SOURCES", "bazaraki,fb_marketplace,telegram,instagram,fb_groups"))
+        "AUTOCY_SOURCES", "bazaraki,fb_marketplace,websites,telegram,fb_groups,instagram"))
+    # Max pages read per car website per run (fetching sites directly is free).
+    website_pages: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_WEBSITE_PAGES", "80")))
     # Marketplace: one island-wide feed (centre + radius in km), split into price bands when busy.
     marketplace_center: str = field(default_factory=lambda: os.environ.get("AUTOCY_FB_CENTER", "limassol"))
     marketplace_radius_km: int = field(default_factory=lambda: int(os.environ.get("AUTOCY_FB_RADIUS", "200")))

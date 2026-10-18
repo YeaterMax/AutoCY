@@ -13,7 +13,8 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
                                          ├─ fb_marketplace  Monid page fetch, logged out, island-wide ($0.0025/page)
                                          ├─ telegram        free: t.me/s previews, or the account (groups + search)
                                          ├─ fb_groups       Monid/Apify, per post (~$0.0026)
-                                         └─ instagram       Monid/Apify, per post (~$0.0014)
+                                         ├─ instagram       Monid/Apify, per post (~$0.0014)
+                                         └─ websites        any car site / dealer stock page, fetched directly (free)
 ```
 
 - Each run only fetches what is new since the last run (newest first, stop at known listings).
@@ -25,6 +26,10 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
 - `discovery.py` finds new Telegram channels, Facebook groups and Instagram dealers weekly (web search via
   Monid, plus Telegram's own search when the account is connected). Sources with no car ads after 3 checks are
   switched off automatically.
+- `sources/websites.py` reads any car website generically: schema.org JSON-LD when present, otherwise "cards"
+  (a link to a detail page plus the text around it) parsed like a social post; it follows pagination and marks
+  cars that left a dealer's stock as removed. Sites are seeded (Motoraki, Cyprus Car Deals, CarMarket, car.cy,
+  offer.com.cy, dealers) and more are found by discovery; any site can be added on the Sources page.
 - `parse.py` turns free-text posts (English, Greek, Russian, Greeklish) into make/model/year/price/mileage/etc.
 - Saved listings are re-checked on every run for price changes and sold/removed status (Bazaraki, Marketplace).
 - Northern Cyprus listings are filtered out.

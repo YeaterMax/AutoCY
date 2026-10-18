@@ -2,6 +2,7 @@
 
 import re
 import time
+from urllib.parse import urlparse
 
 from .db import DB
 from .monid import BudgetExceeded, MonidError
@@ -17,20 +18,39 @@ SEEDS = {
                   "Продажа и покупка автомобилей на Кипре. Cyprus cars", "group")],
     "instagram": [("carsforsalecyprus", "#carsforsalecyprus", "hashtag"), ("cypruscars", "#cypruscars", "hashtag"),
                   ("usedcarscyprus", "#usedcarscyprus", "hashtag"), ("weels_cyprus", "weels_cyprus", "profile")],
+    "website": [("https://motoraki.com/car-search/", "Motoraki", "aggregator"),
+                ("https://www.cypruscardeals.com/", "Cyprus Car Deals", "classifieds"),
+                ("https://www.cypruscarsforsale.com/", "Cyprus Cars For Sale", "classifieds"),
+                ("https://www.offer.com.cy/en/cyprus-cars/20-8/", "offer.com.cy", "classifieds"),
+                ("https://carmarket.cy/", "CarMarket.cy", "classifieds"),
+                ("https://www.car.cy/", "car.cy", "classifieds"),
+                ("https://usedcarssales.cy/", "Used Cars Sales", "dealer"),
+                ("https://ilamiamotors.com/", "Ilamia Motors", "dealer"),
+                ("https://www.andys-motors.com/", "Andys Motors", "dealer")],
 }
 
 QUERIES = {
-    "telegram": ["t.me cyprus cars for sale", "t.me авто кипр продажа", "t.me машины кипр", "t.me αυτοκίνητα κύπρος"],
+    "telegram": ["t.me cyprus cars for sale", "t.me авто кипр продажа", "t.me машины кипр", "t.me αυτοκίνητα κύπρος",
+                 "t.me авто лимассол", "t.me авто пафос", "t.me авто ларнака", "t.me cyprus auto market"],
     "fb_group": ["facebook group cars for sale cyprus", "facebook группа продажа авто кипр",
-                 "facebook ομάδα αυτοκίνητα πωλήσεις κύπρος", "facebook group used cars limassol"],
+                 "facebook ομάδα αυτοκίνητα πωλήσεις κύπρος", "facebook group used cars limassol",
+                 "facebook group cars nicosia", "facebook group cars paphos", "facebook group cars larnaca",
+                 "facebook group cheap cars cyprus", "facebook ομάδα αγοραπωλησίες αυτοκινήτων κύπρος"],
     "instagram": ["instagram car dealer cyprus cars for sale", "instagram авто кипр продажа",
-                  "instagram αυτοκίνητα πωλήσεις κύπρος"],
+                  "instagram αυτοκίνητα πωλήσεις κύπρος", "instagram used cars limassol", "instagram cars paphos"],
+    "website": ["used cars for sale cyprus dealer", "used car dealer limassol stock", "used car dealer nicosia",
+                "used car dealer larnaca", "used car dealer paphos", "cars for sale cyprus classifieds",
+                "μεταχειρισμένα αυτοκίνητα κύπρος έκθεση", "αυτοκίνητα προς πώληση λεμεσός",
+                "подержанные автомобили кипр продажа", "japanese used cars cyprus dealer"],
 }
+# Search hits that are never a single car site of their own.
+_NOT_WEBSITES = ("facebook.", "instagram.", "t.me", "youtube.", "tiktok.", "bazaraki.", "twitter.", "x.com",
+                 "linkedin.", "wikipedia.", "tripadvisor.", "kayak.", "rent", "olx.", "autotrader.co.uk", "google.")
 _TG = re.compile(r"t\.me/(?:s/)?([A-Za-z][A-Za-z0-9_]{4,31})(?:[/?]|$)")
 _FB = re.compile(r"facebook\.com/groups/([A-Za-z0-9_.\-]+)")
 _IG = re.compile(r"instagram\.com/([A-Za-z0-9_.]{3,30})/?(?:\?|$)")
 _IG_SKIP = {"p", "reel", "reels", "explore", "stories", "accounts", "tv"}
-DISCOVERY_EVERY = 7 * 86400
+DISCOVERY_EVERY = 3 * 86400
 
 
 def seed(db: DB) -> None:
@@ -64,6 +84,11 @@ async def _web(ctx: Context) -> int:
                 elif platform == "instagram" and (m := _IG.search(link)) and m.group(1) not in _IG_SKIP:
                     if telegram.looks_relevant(text, m.group(1)):
                         added += ctx.db.add_channel("instagram", m.group(1), title, "profile")
+                elif platform == "website" and link.startswith("http") and not any(x in link for x in _NOT_WEBSITES):
+                    domain = urlparse(link).netloc.removeprefix("www.")
+                    if telegram.looks_relevant(text, domain) and not ctx.db.query(
+                            "SELECT 1 FROM channels WHERE platform = 'website' AND handle LIKE ?", [f"%{domain}%"]):
+                        added += ctx.db.add_channel("website", link, title[:80], "site")
     return added
 
 

@@ -6,16 +6,23 @@ export const SOURCE_NAMES: Record<string, string> = {
   fb_groups: "FB group",
   telegram: "Telegram",
   instagram: "Instagram",
+  websites: "Websites",
 };
 
 export const PLATFORM_NAMES: Record<string, string> = {
   telegram: "Telegram",
   fb_group: "Facebook groups",
   instagram: "Instagram",
+  website: "Car websites & dealers",
 };
 
 export function sourceName(s: string) {
   return SOURCE_NAMES[s] || s;
+}
+
+/** Label for one listing: the site's own name for car websites, otherwise the platform. */
+export function listingSource(l: { source: string; channel: string | null }) {
+  return l.source === "websites" && l.channel ? l.channel : sourceName(l.source);
 }
 
 export function euro(n: number | null | undefined) {

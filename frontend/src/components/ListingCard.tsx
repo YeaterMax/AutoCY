@@ -1,5 +1,5 @@
 import type { Listing } from "../api";
-import { ago, carName, euro, priceChange, sourceName, specs } from "../format";
+import { ago, carName, euro, listingSource, priceChange, specs } from "../format";
 import { HeartIcon, PhotoIcon } from "../icons";
 
 export const SOURCE_COLORS: Record<string, string> = {
@@ -8,6 +8,7 @@ export const SOURCE_COLORS: Record<string, string> = {
   fb_groups: "#7b83f0",
   telegram: "#3ea9de",
   instagram: "#e2577f",
+  websites: "#3fb68b",
 };
 
 export function PriceDelta({ listing }: { listing: Listing }) {
@@ -31,7 +32,7 @@ export function ListingCard({ listing, onOpen, onSave }: {
         )}
         <span className="chip-src">
           <span className="dot" style={{ background: SOURCE_COLORS[l.source] }} />
-          {sourceName(l.source)}
+          {listingSource(l)}
         </span>
         <button className={`save-btn ${l.saved ? "on" : ""}`} aria-label={l.saved ? "Unsave" : "Save"}
                 onClick={(e) => { e.stopPropagation(); onSave(!l.saved); }}>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Listing } from "../api";
-import { ago, dateTime, euro, sourceName } from "../format";
+import { ago, dateTime, euro, listingSource, sourceName } from "../format";
 import { CloseIcon, ExternalIcon, HeartIcon, PhotoIcon } from "../icons";
 import { PriceDelta } from "./ListingCard";
 
@@ -39,7 +39,8 @@ export function DetailSheet({ id, onClose, onSaved }: {
     <div className="overlay" onClick={onClose}>
       <div className="sheet wide" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Listing">
         <div className="sheet-head">
-          <h2>{l ? sourceName(l.source) + (l.channel ? ` · ${l.channel}` : "") : "Loading…"}</h2>
+          <h2>{l ? (l.source === "websites" ? listingSource(l) : sourceName(l.source) + (l.channel ? ` · ${l.channel}` : ""))
+            : "Loading…"}</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close"><CloseIcon /></button>
         </div>
         <div className="sheet-body" style={{ padding: 0 }}>
@@ -107,7 +108,7 @@ export function DetailSheet({ id, onClose, onSaved }: {
               <HeartIcon size={18} filled={l.saved} /> {l.saved ? "Saved" : "Save"}
             </button>
             <a className="btn primary" href={l.url} target="_blank" rel="noreferrer">
-              Open on {sourceName(l.source)} <ExternalIcon size={16} />
+              Open on {listingSource(l)} <ExternalIcon size={16} />
             </a>
           </div>
         )}
