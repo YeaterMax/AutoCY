@@ -1,4 +1,4 @@
-"""Facebook Marketplace vehicles, logged out, through Monid's page fetcher."""
+"""Facebook Marketplace vehicles, logged out: the free server browser first, Monid's page fetcher as fallback."""
 
 import asyncio
 import re
@@ -7,6 +7,7 @@ from typing import Optional
 
 from .. import parse, vocab
 from ..models import Listing
+from . import browser
 from .base import Context, iter_json_objects
 
 SOURCE = "fb_marketplace"
@@ -128,19 +129,44 @@ def feed_url(center: str, radius: int, band: Band) -> str:
     return url
 
 
-async def _fetch_band(ctx: Context, url: str) -> tuple[list[Listing], list[int], float, int]:
+def _ready(html: str) -> bool:
+    return "GroupCommerceProductItem" in html
+
+
+async def fetch(ctx: Context, url: str, state: dict) -> str:
+    """Fetch a Marketplace page with the free browser while it works, otherwise through Monid."""
+    if state.get("browser"):
+        html = await browser.fetch(url, ready=_ready, timeout_s=24)
+        if html:
+            state["fails"] = 0
+            state["free"] = state.get("free", 0) + 1
+            return html
+        state["fails"] = state.get("fails", 0) + 1
+        if state["fails"] >= 3:  # blocked: stop trying the browser for the rest of this run
+            state["browser"] = False
+            ctx.note("fb_marketplace: free browser blocked, using Monid")
+    return await ctx.monid.fetch_html(url, wait_ms=4000)
+
+
+async def _fetch_band(ctx: Context, url: str, state: dict) -> tuple[list[Listing], list[int], float, int]:
     used = 0
     listings, times, share = [], [], 1.0
     for _attempt in range(2):  # logged-out pages sometimes come back as a bare login wall
         used += 1
-        listings, times, share = parse_feed(await ctx.monid.fetch_html(url, wait_ms=4000))
+        via_browser = state.get("browser")
+        listings, times, share = parse_feed(await fetch(ctx, url, state))
+        if times and share < 0.5 and via_browser and state.get("browser"):
+            # Facebook placed the server (US) in its own area instead of Cyprus: only Monid works then.
+            state["browser"], state["free"] = False, 0
+            ctx.note("fb_marketplace: free browser got listings from abroad, using Monid")
+            listings, times, share = parse_feed(await ctx.monid.fetch_html(url, wait_ms=4000))
         if times:
             break
     return listings, times, share, used
 
 
 async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: bool = False,
-                 concurrency: int = 5) -> tuple[list[Listing], bool]:
+                 concurrency: int = 5, use_browser: bool = False) -> tuple[list[Listing], bool]:
     """Read the island-wide vehicles feed, newest first. Returns (listings, complete).
 
     A logged-out page shows only ~24 listings, so a full page means there may be more: the price range is then
@@ -150,10 +176,11 @@ async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: 
     out: list[Listing] = []
     queue: list[Band] = [(None, None)]
     pages, errors = 0, 0
+    state = {"browser": use_browser}
     while queue and pages < max_pages:
-        n = min(concurrency, max_pages - pages)
+        n = min(3 if state["browser"] else concurrency, max_pages - pages)  # browser tabs are heavy on RAM
         batch, queue = queue[:n], queue[n:]
-        results = await asyncio.gather(*[_fetch_band(ctx, feed_url(center, radius, b)) for b in batch],
+        results = await asyncio.gather(*[_fetch_band(ctx, feed_url(center, radius, b), state) for b in batch],
                                        return_exceptions=True)
         for band, res in zip(batch, results):
             if isinstance(res, BaseException):
@@ -178,6 +205,8 @@ async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: 
     if queue:
         ctx.note(f"fb_marketplace: stopped at {max_pages} pages with {len(queue)} price bands unchecked")
     complete = not queue and errors == 0
+    if use_browser:
+        ctx.db.set("browser_ok:fb_marketplace", bool(state.get("free")) and state["browser"])
     if sweep:
         ctx.note(f"fb_marketplace: sweep read {pages} pages, {len({l.source_id for l in out})} cars"
                  + ("" if complete else " (incomplete)"))

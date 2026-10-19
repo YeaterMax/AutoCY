@@ -1,15 +1,25 @@
 import { useEffect, useState } from "react";
-import { api, type Status } from "../api";
+import { api, type Settings, type Status } from "../api";
 import { ago, dateTime, PLATFORM_NAMES, sourceName } from "../format";
 import { RefreshIcon } from "../icons";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+// What each source costs, shown next to its switch.
+const SOURCE_COST: Record<string, string> = {
+  bazaraki: "Free (server browser); ~$0.003 a search if blocked",
+  fb_marketplace: "Free (server browser); ~$0.003 a search, ~$1–3 a full sweep if blocked",
+  websites: "Free",
+  telegram: "Free",
+  fb_groups: "Paid: ~$0.03 a search + $0.0026 a post (~$10–25/month)",
+  instagram: "Paid: ~$0.02–0.15 a search (~$2–5/month)",
+};
 
 export function StatusPage() {
   const [s, setS] = useState<Status | null>(null);
   const [sched, setSched] = useState<Status["schedule"] | null>(null);
   const [newCh, setNewCh] = useState({ platform: "telegram", handle: "" });
   const [msg, setMsg] = useState("");
+  const [limit, setLimit] = useState<string | null>(null);
 
   const load = () => api.status().then((x) => { setS(x); setSched((cur) => cur || x.schedule); });
   useEffect(() => {
@@ -28,6 +38,15 @@ export function StatusPage() {
   const saveSchedule = async (next: Status["schedule"]) => {
     setSched(next);
     await api.setSchedule(next);
+  };
+  const saveSettings = async (next: Settings) => {
+    setS({ ...s, settings: await api.setSettings(next) });
+  };
+  const limitValue = limit ?? (s.settings.monthly_budget == null ? "" : String(s.settings.monthly_budget));
+  const saveLimit = () => {
+    const v = limitValue.trim();
+    saveSettings({ ...s.settings, monthly_budget: v === "" ? null : Math.max(0, Number(v) || 0) });
+    setLimit(null);
   };
   const addChannel = async () => {
     if (!newCh.handle.trim()) return;
@@ -58,6 +77,28 @@ export function StatusPage() {
           {s.running ? <span className="spinner" /> : <RefreshIcon size={18} />} {s.running ? "Searching…" : "Search all sources now"}
         </button>
         {msg && <p className="subtle" style={{ marginBottom: 0 }}>{msg}</p>}
+      </div>
+
+      <div className="panel">
+        <h3>Costs</h3>
+        <label className="switch" style={{ marginBottom: 12 }}>
+          <span>Monthly limit (USD) <div className="subtle">When reached, only free sources keep searching. Empty = no limit.</div></span>
+          <input className="field" style={{ width: 90 }} type="number" inputMode="decimal" step="1" min="0"
+                 value={limitValue} onChange={(e) => setLimit(e.target.value)} onBlur={saveLimit}
+                 onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+        </label>
+        {s.sources.map((name) => {
+          const on = !s.settings.sources_off.includes(name);
+          return (
+            <label className="switch" key={name} style={{ marginTop: 10 }}>
+              <span>{sourceName(name)} <div className="subtle">{SOURCE_COST[name]}</div></span>
+              <input type="checkbox" checked={on} onChange={() => saveSettings({
+                ...s.settings,
+                sources_off: on ? [...s.settings.sources_off, name] : s.settings.sources_off.filter((x) => x !== name),
+              })} />
+            </label>
+          );
+        })}
       </div>
 
       <div className="panel">

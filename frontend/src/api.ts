@@ -95,7 +95,10 @@ export type Status = {
   channels: Channel[];
   telegram_account: boolean;
   sources: string[];
+  settings: Settings;
 };
+
+export type Settings = { monthly_budget: number | null; sources_off: string[] };
 
 export class AuthError extends Error {}
 
@@ -139,6 +142,7 @@ export const api = {
   status: () => req<Status>("/api/status"),
   refresh: () => req<{ started: boolean; reason?: string }>("/api/refresh", { method: "POST" }),
   setSchedule: (s: Status["schedule"]) => req("/api/schedule", { method: "PUT", body: JSON.stringify(s) }),
+  setSettings: (s: Settings) => req<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
   addChannel: (platform: string, handle: string) =>
     req("/api/channels", { method: "POST", body: JSON.stringify({ platform, handle }) }),
   toggleChannel: (platform: string, handle: string, enabled: boolean) =>

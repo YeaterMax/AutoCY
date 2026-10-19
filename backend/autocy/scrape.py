@@ -3,7 +3,9 @@
 import asyncio
 import logging
 import time
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from . import discovery
 from .config import config
@@ -22,14 +24,38 @@ def is_running() -> bool:
 
 
 SWEPT = ("bazaraki", "fb_marketplace")
+PAID = ("fb_groups", "instagram")
+CY = ZoneInfo("Asia/Nicosia")
+
+
+def settings(db: DB) -> dict[str, Any]:
+    """Cost settings changed from the app: monthly Monid limit and which sources are switched off."""
+    return {"monthly_budget": config.monthly_budget, "sources_off": config.sources_off, **db.get("settings", {})}
+
+
+def month_spent(db: DB) -> float:
+    start = datetime.now(CY).replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
+    return db.query("SELECT COALESCE(SUM(cost_usd), 0) AS c FROM runs WHERE started_at >= ?", [start])[0]["c"]
+
+
+def run_budget(db: DB) -> float | None:
+    """What this run may spend: the rest of the monthly limit (and the per-run cap, if set)."""
+    limits = [config.monid_budget] if config.monid_budget is not None else []
+    monthly = settings(db).get("monthly_budget")
+    if monthly is not None:
+        limits.append(max(0.0, float(monthly) - month_spent(db)))
+    return min(limits) if limits else None
 
 
 def sweep_due(db: DB, source: str) -> bool:
     last = db.get(f"sweep:{source}", 0)
     tried = db.get(f"sweep_try:{source}", 0)
     now = time.time()
+    days = config.sweep_days
+    if source == "fb_marketplace" and not db.get("browser_ok:fb_marketplace", True):
+        days = max(days, config.paid_sweep_days)  # each sweep costs ~$1-3 through Monid
     # A failed sweep is retried after a day rather than on every run.
-    return now - last > config.sweep_days * 86400 and now - tried > 86400
+    return now - last > days * 86400 and now - tried > 86400
 
 
 async def _source(ctx: Context, name: str, force_sweep: bool = False) -> list[Listing]:
@@ -46,7 +72,8 @@ async def _source(ctx: Context, name: str, force_sweep: bool = False) -> list[Li
     if name == "fb_marketplace":
         pages = config.marketplace_sweep_pages if sweep else config.marketplace_max_pages
         listings, complete = await fb_marketplace.scrape(ctx, config.marketplace_center, config.marketplace_radius_km,
-                                                         pages, sweep=sweep, concurrency=config.concurrency)
+                                                         pages, sweep=sweep, concurrency=config.concurrency,
+                                                         use_browser=config.marketplace_browser)
         if sweep:
             ctx.sweeps[name] = (started, complete)
         return listings
@@ -64,6 +91,7 @@ async def _source(ctx: Context, name: str, force_sweep: bool = False) -> list[Li
 async def refresh_saved(ctx: Context) -> dict[str, int]:
     """Re-check saved listings for price changes and sold/removed status."""
     counts = {"checked": 0, "price": 0, "status": 0}
+    state = {"browser": config.marketplace_browser}
     for item in ctx.db.saved_listings():
         if item["status"] in ("sold", "removed"):
             continue
@@ -78,7 +106,7 @@ async def refresh_saved(ctx: Context) -> dict[str, int]:
                     ctx.db.set_status(item["id"], "removed")
                     counts["status"] += 1
             elif item["source"] == "fb_marketplace":
-                html = await ctx.monid.fetch_html(item["url"], wait_ms=3000)
+                html = await fb_marketplace.fetch(ctx, item["url"], state)
                 fresh = fb_marketplace.parse_item(html, item["source_id"])
         except BudgetExceeded:
             break
@@ -99,7 +127,7 @@ async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None,
         return {"status": "already running"}
     async with _lock:
         run_id = db.start_run(trigger)
-        monid = Monid(config.monid_budget)
+        monid = Monid(run_budget(db))
         ctx = Context(db=db, monid=monid)
         summary: dict[str, Any] = {"sources": {}}
         status = "ok"
@@ -108,7 +136,8 @@ async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None,
                 await discovery.discover(ctx)
             except Exception as e:
                 ctx.note(f"discovery failed: {e}")
-            for name in sources or config.sources:
+            off = settings(db)["sources_off"]
+            for name in sources or [s for s in config.sources if s not in off]:
                 started = time.time()
                 stats = {"found": 0, "new": 0, "price": 0, "status": 0}
                 try:

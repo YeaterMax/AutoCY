@@ -147,12 +147,10 @@ async def status(_: None = Depends(auth)):
         log.info("balance: %s", e)
     finally:
         await m.close()
-    runs = db.runs(10)
-    month_start = datetime.now(CY).replace(day=1, hour=0, minute=0, second=0).timestamp()
-    month_cost = db.query("SELECT COALESCE(SUM(cost_usd), 0) AS c FROM runs WHERE started_at >= ?", [month_start])[0]["c"]
-    return {"running": scrape.is_running(), "runs": runs, "monid_balance": balance, "month_cost": month_cost,
-            "schedule": schedule(), "channels": db.channels(enabled_only=False),
-            "telegram_account": scrape.telegram.account_ready(), "sources": config.sources}
+    return {"running": scrape.is_running(), "runs": db.runs(10), "monid_balance": balance,
+            "month_cost": scrape.month_spent(db), "schedule": schedule(), "channels": db.channels(enabled_only=False),
+            "telegram_account": scrape.telegram.account_ready(), "sources": config.sources,
+            "settings": scrape.settings(db)}
 
 
 @app.post("/api/refresh")
@@ -174,6 +172,18 @@ def set_schedule(body: Schedule, _: None = Depends(auth)):
     times = sorted({t for t in body.times if len(t) == 5 and t[2] == ":"})[:5]  # at most 5 runs a day
     db.set("schedule", {"times": times, "days": sorted(set(body.days)), "enabled": body.enabled})
     return schedule()
+
+
+class Settings(BaseModel):
+    monthly_budget: Optional[float] = None
+    sources_off: list[str]
+
+
+@app.put("/api/settings")
+def set_settings(body: Settings, _: None = Depends(auth)):
+    budget = None if body.monthly_budget is None else max(0.0, body.monthly_budget)
+    db.set("settings", {"monthly_budget": budget, "sources_off": [s for s in body.sources_off if s in config.sources]})
+    return scrape.settings(db)
 
 
 class ChannelBody(BaseModel):

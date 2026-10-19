@@ -193,3 +193,54 @@ async def test_marketplace_sweep_splits_every_full_page(tmp_path):
     listings, complete = await fb_marketplace.scrape(ctx, "limassol", 200, max_pages=60, sweep=True)
     assert len(fetched) == 60 and not complete  # page cap reached
     assert all("radius=200" in u for u in fetched)
+
+
+async def test_marketplace_uses_free_browser_then_falls_back(tmp_path, monkeypatch):
+    from autocy.db import DB
+    from autocy.sources import browser
+    from autocy.sources.base import Context
+
+    html = load("fb_marketplace_island.html.gz")
+    paid, free = [], []
+
+    class FakeMonid:
+        async def fetch_html(self, url, wait_ms=0):
+            paid.append(url)
+            return html
+
+    async def works(url, ready, timeout_s=45):
+        free.append(url)
+        return html if ready(html) else None
+
+    ctx = Context(db=DB(tmp_path / "t.db"), monid=FakeMonid())
+    monkeypatch.setattr(browser, "fetch", works)
+    await fb_marketplace.scrape(ctx, "limassol", 200, max_pages=4, sweep=True, use_browser=True)
+    assert len(free) == 4 and not paid and ctx.db.get("browser_ok:fb_marketplace")
+
+    async def blocked(url, ready, timeout_s=45):
+        free.append(url)
+        return None
+
+    free.clear()
+    monkeypatch.setattr(browser, "fetch", blocked)
+    await fb_marketplace.scrape(ctx, "limassol", 200, max_pages=6, sweep=True, use_browser=True)
+    assert len(free) == 3 and len(paid) == 6  # gives up on the browser after 3 failures
+    assert ctx.db.get("browser_ok:fb_marketplace") is False
+
+
+def test_monthly_limit_and_switched_off_sources(tmp_path, monkeypatch):
+    from autocy import scrape
+    from autocy.db import DB
+
+    db = DB(tmp_path / "t.db")
+    monkeypatch.setattr(scrape.config, "monthly_budget", 5.0)
+    monkeypatch.setattr(scrape.config, "monid_budget", None)
+    assert scrape.run_budget(db) == 5.0
+    run = db.start_run("test")
+    db.finish_run(run, "ok", {}, 3.5)
+    assert abs(scrape.run_budget(db) - 1.5) < 1e-9
+    db.set("settings", {"monthly_budget": 2.0, "sources_off": []})
+    assert scrape.run_budget(db) == 0.0
+    db.set("settings", {"monthly_budget": None, "sources_off": []})
+    assert scrape.run_budget(db) is None
+    assert scrape.settings(DB(tmp_path / "u.db"))["sources_off"] == ["fb_groups", "instagram"]

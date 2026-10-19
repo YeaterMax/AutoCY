@@ -10,10 +10,10 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
                                     │ scheduler: up to 5 searches a day + "Search now"
                                     └─ scrape.run()
                                          ├─ bazaraki        free stealth browser, Monid fallback ($0.0025/page)
-                                         ├─ fb_marketplace  Monid page fetch, logged out, island-wide ($0.0025/page)
+                                         ├─ fb_marketplace  free stealth browser, logged out, island-wide; Monid fallback
                                          ├─ telegram        free: t.me/s previews, or the account (groups + search)
-                                         ├─ fb_groups       Monid/Apify, per post (~$0.0026)
-                                         ├─ instagram       Monid/Apify, per post (~$0.0014)
+                                         ├─ fb_groups       Monid/Apify, per post (~$0.0026), off by default
+                                         ├─ instagram       Monid/Apify, per post (~$0.0014), off by default
                                          └─ websites        any car site / dealer stock page, fetched directly (free)
 ```
 
@@ -35,7 +35,20 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
 - Northern Cyprus listings are filtered out.
 - Marketplace uses one island-wide feed (`AUTOCY_FB_CENTER`=limassol, `AUTOCY_FB_RADIUS`=200 km). When a page is
   entirely newer than the last visit, it is split into price bands (and bands into halves) so nothing is missed.
-- Monid spend is tracked per run and per month (Sources page). There is no cap unless `AUTOCY_MONID_BUDGET` is set.
+- Monid spend is tracked per run and per month. The Sources page has a **monthly limit** (default $5,
+  `AUTOCY_MONTHLY_BUDGET`) and an on/off switch per source; once the limit is reached, runs carry on with free
+  fetching only. Facebook groups and Instagram (paid per post) start switched off.
+- If Marketplace pages have to be bought from Monid because the free browser is blocked, the full Marketplace
+  sweep runs monthly (`AUTOCY_PAID_SWEEP_DAYS`) instead of weekly.
+
+| Source | Normal search | Full sweep | Month (3 searches/day) |
+|---|---|---|---|
+| Bazaraki | $0 (browser) / ~$0.003 | $0 / ~$0.52 (~207 pages) | $0 / ~$2.50 |
+| Marketplace | $0 (browser) / $0.003–0.02 | $0 / ~$1–3 (up to $3.75) | $0 / ~$3–6 |
+| Telegram, websites | $0 | — | $0 |
+| Facebook groups | ~$0.03 + $0.0026 per new post | first read ~$0.39 per group | ~$10–25 |
+| Instagram | ~$0.02–0.15 | first read ~$0.06 per account | ~$2–5 |
+| Discovery (web search) | ~$0.04 every 3 days | — | ~$0.40 |
 
 ## Server setup
 
