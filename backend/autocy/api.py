@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import discovery, live, scrape
+from . import diag, discovery, live, scrape
 from .sources import facebook, telegram
 from .config import config
 from .db import DB
@@ -28,6 +28,7 @@ DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 COOKIE = "autocy_session"
 
 config.data_dir.mkdir(parents=True, exist_ok=True)
+diag.install()
 db = DB(config.db_path)
 discovery.seed(db)
 
@@ -41,6 +42,20 @@ def auth(request: Request) -> None:
         return
     if not hmac.compare_digest(request.cookies.get(COOKIE, ""), _token()):
         raise HTTPException(401, "login required")
+
+
+def authed(request: Request) -> bool:
+    try:
+        auth(request)
+        return True
+    except HTTPException:
+        return False
+
+
+# Browsing and searching are open to anyone with the link (so problems can be checked without the password);
+# anything that changes the app, its accounts or keys, or starts a full sweep still needs the password.
+GUEST_SEARCH_GAP = 15
+_guest_last = 0.0
 
 
 def schedule() -> dict[str, Any]:
@@ -110,18 +125,24 @@ def _filters(request: Request) -> dict[str, Any]:
 
 
 @app.get("/api/listings")
-def listings(request: Request, _: None = Depends(auth)):
+def listings(request: Request):
     return db.search(_filters(request))
 
 
 @app.post("/api/live")
-async def live_start(request: Request, _: None = Depends(auth)):
+async def live_start(request: Request):
     """Ask the platforms for these filters now; poll /api/live/{id} and reload listings as sources finish."""
-    return live.status(live.start(db, _filters(request)))
+    global _guest_last
+    f = _filters(request)
+    if not authed(request) and not live.cached(f):
+        if time.time() - _guest_last < GUEST_SEARCH_GAP:
+            raise HTTPException(429, "one search every few seconds without the password")
+        _guest_last = time.time()
+    return live.status(live.start(db, f))
 
 
 @app.get("/api/live/{job_id}")
-def live_status(job_id: str, _: None = Depends(auth)):
+def live_status(job_id: str):
     st = live.status(job_id)
     if st is None:
         raise HTTPException(404)
@@ -129,7 +150,7 @@ def live_status(job_id: str, _: None = Depends(auth)):
 
 
 @app.get("/api/listings/{listing_id}")
-def listing(listing_id: int, _: None = Depends(auth)):
+def listing(listing_id: int):
     item = db.listing(listing_id)
     if not item:
         raise HTTPException(404)
@@ -152,12 +173,12 @@ def saved(_: None = Depends(auth)):
 
 
 @app.get("/api/facets")
-def facets(_: None = Depends(auth)):
+def facets():
     return db.facets()
 
 
 @app.get("/api/status")
-async def status(_: None = Depends(auth)):
+async def status(request: Request):
     balance = None
     m = Monid()
     try:
@@ -170,9 +191,23 @@ async def status(_: None = Depends(auth)):
             "month_cost": scrape.month_spent(db), "schedule": schedule(), "channels": db.channels(enabled_only=False),
             "telegram_account": telegram.account_ready(), "facebook_account": facebook.logged_in(),
             "monid_key": bool(api_key()), "version": _read(config.data_dir / "version").strip(),
-            "update_log": "\n".join(_read(config.data_dir / "update.log").splitlines()[-6:]),
+            "update_log": _update_log(),
             "sources": config.sources,
             "settings": scrape.settings(db)}
+
+
+def _update_log() -> str:
+    lines = [ln for ln in _read(config.data_dir / "update.log").splitlines() if "password" not in ln.lower()]
+    return "\n".join(lines[-6:])
+
+
+@app.get("/api/diag")
+def diagnostics(lines: int = 150):
+    """What the server has been doing: recent searches per source and the latest log lines (no secrets)."""
+    return {"version": _read(config.data_dir / "version").strip(), "running": scrape.is_running(),
+            "telegram_account": telegram.account_ready(), "facebook_account": facebook.logged_in(),
+            "monid_key": bool(api_key()), "month_cost": scrape.month_spent(db), "settings": scrape.settings(db),
+            "runs": db.runs(5), "live": live.recent(10), "log": list(diag.LINES)[-max(1, min(lines, 400)):]}
 
 
 def _read(path: Path) -> str:

@@ -164,3 +164,23 @@ def status(job_id: str) -> Optional[dict[str, Any]]:
         return None
     return {"id": job_id, "done": job["done"], "sources": job["sources"], "cost_usd": job.get("cost_usd", 0),
             "notes": job.get("notes", [])}
+
+
+def cached(f: dict[str, Any]) -> bool:
+    """True when a search for these filters ran in the last few minutes (starting it again costs nothing)."""
+    hit = _recent.get(_key(f))
+    return bool(hit and time.time() - hit[0] < CACHE_SECONDS and hit[1] in JOBS)
+
+
+def recent(n: int = 10) -> list[dict[str, Any]]:
+    """The latest live searches, newest first, for the diagnostics page."""
+    from .diag import scrub
+
+    keys = {jid: key for key, (_, jid) in _recent.items()}
+    out = []
+    for jid, job in sorted(JOBS.items(), key=lambda kv: kv[1]["started"], reverse=True)[:n]:
+        st = status(jid) or {}
+        st["filters"] = json.loads(keys.get(jid, "{}"))
+        st["started"] = time.strftime("%m-%d %H:%M:%S", time.gmtime(job["started"]))
+        out.append(json.loads(scrub(json.dumps(st, default=str, ensure_ascii=False))))
+    return out
