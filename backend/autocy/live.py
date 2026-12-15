@@ -11,7 +11,7 @@ import secrets
 import time
 from typing import Any, Optional
 
-from . import scrape
+from . import scrape, vocab
 from .config import config
 from .db import DB
 from .monid import BudgetExceeded, Monid
@@ -25,7 +25,7 @@ SOURCE_TIMEOUT = 120
 LONG_TIMEOUT = 300  # a first full read of a make is up to 30-40 pages
 FULL_EVERY = 7 * 86400
 FULL_PAGES = 40
-BAZARAKI_FULL_PAGES = 30  # 1,800 ads of one make, ~$0.08
+BAZARAKI_FULL_PAGES = 50  # 3,000 ads of one make, ~$0.12
 LIVE_SOURCES = ("bazaraki", "fb_marketplace", "telegram")
 
 JOBS: dict[str, dict[str, Any]] = {}
@@ -62,7 +62,7 @@ def plan(f: dict[str, Any], sources_off: list[str]) -> dict[str, dict[str, Any]]
                            "pages": 2 if len(makes) <= 1 else 1}
     if "fb_marketplace" in wanted:
         model = models[0] if len(makes) == 1 and len(models) == 1 else ""
-        queries = [(f"{m} {model} {q}".strip(), m) for m in makes] or [(q, None)]
+        queries = [(f"{vocab.search_name(m)} {model} {q}".strip(), m) for m in makes] or [(q, None)]
         # Through the spare Facebook account, keep it to a page or two per search.
         pages = 1 if facebook.logged_in() else max(2, 4 // len(queries))
         out["fb_marketplace"] = {"queries": queries[:2] if facebook.logged_in() else queries, "band": price,

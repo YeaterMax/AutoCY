@@ -353,7 +353,7 @@ def search_terms(make: list[str], q: str = "") -> list[str]:
 
     terms = []
     for m in make[:2]:
-        terms.append(m)
+        terms.append(vocab.search_name(m))
         terms += [a for a in vocab.MAKES.get(m, []) if not a.isascii()][:1]
     if not terms and q.strip():
         terms.append(q.strip())

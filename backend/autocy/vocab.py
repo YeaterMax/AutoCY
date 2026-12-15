@@ -188,3 +188,10 @@ PARTS = ["spare parts", "parts", "ανταλλακτικά", "ανταλλακτ
          "μηχανάκι", "мотоцикл", "boat", "σκάφος", "jet ski", "trailer", "caravan", "chairs",
          "kymco", "vespa", "piaggio", "triumph", "ducati", "harley", "ktm", "kawasaki", "aprilia", "benelli", "cfmoto",
          "polaris", "can-am", "husqvarna", "buggy", "baggy", "quad", "γουρούνα"]
+
+
+def search_name(make: str) -> str:
+    """What people type in their posts: "Mercedes" rather than "Mercedes-Benz"."""
+    if "-" in make:
+        return next((a for a in MAKES.get(make, []) if a.isascii() and len(a) > 4), make).title()
+    return make
