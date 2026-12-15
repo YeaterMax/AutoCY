@@ -73,3 +73,38 @@ def test_telegram_app_keys_from_the_app(tmp_path, monkeypatch):
     assert telegram.app_keys() == (0, "")
     (tmp_path / "telegram_app.json").write_text('{"api_id": 123, "api_hash": "abc"}')
     assert telegram.app_keys() == (123, "abc")
+
+
+async def test_marketplace_uses_the_facebook_account_when_connected(tmp_path, monkeypatch):
+    import gzip
+    from pathlib import Path
+
+    from autocy.db import DB
+    from autocy.sources import browser, fb_marketplace
+    from autocy.sources.base import Context
+
+    html = gzip.decompress((Path(__file__).parent / "fixtures" / "fb_marketplace_island.html.gz").read_bytes()).decode()
+    via_account, via_anon = [], []
+
+    async def account_page(url, ready, timeout_s=30):
+        via_account.append(url)
+        return html if ready(html) else None
+
+    async def anon(url, ready, timeout_s=45, give_up=None):
+        via_anon.append(url)
+        return None
+
+    async def no_sleep(*a):
+        return None
+
+    class NoMonid:
+        async def fetch_html(self, url, wait_ms=0):
+            raise AssertionError("should not pay")
+
+    monkeypatch.setattr(facebook, "logged_in", lambda: True)
+    monkeypatch.setattr(facebook, "fetch_page", account_page)
+    monkeypatch.setattr(browser, "fetch", anon)
+    monkeypatch.setattr(fb_marketplace.asyncio, "sleep", no_sleep)
+    ctx = Context(db=DB(tmp_path / "t.db"), monid=NoMonid())
+    listings, _ = await fb_marketplace.scrape(ctx, "limassol", 200, 3, sweep=True, use_browser=True)
+    assert len(via_account) == 3 and not via_anon and listings

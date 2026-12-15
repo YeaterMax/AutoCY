@@ -10,7 +10,9 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
                                     │ scheduler: up to 5 searches a day + "Search now"
                                     └─ scrape.run()
                                          ├─ bazaraki        free stealth browser, Monid fallback ($0.0025/page)
-                                         ├─ fb_marketplace  free stealth browser, logged out, island-wide; Monid fallback
+                                         ├─ fb_marketplace  the logged-in spare Facebook account (free), else the anonymous
+                                         │                  browser (Facebook sends data-centre IPs to its login page),
+                                         │                  else Monid's page fetcher
                                          ├─ telegram        free: t.me/s previews, or the account (groups + search)
                                          ├─ fb_groups       logged-in spare account in the server browser (free);
                                          │                  without it Monid/Apify per post (~$0.0026), off by default

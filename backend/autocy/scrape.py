@@ -129,7 +129,7 @@ async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None,
               force_sweep: bool = False) -> dict[str, Any]:
     if _lock.locked():
         return {"status": "already running"}
-    async with _lock, browser.session():
+    async with _lock, browser.session(), facebook.session():
         run_id = db.start_run(trigger)
         monid = Monid(run_budget(db))
         ctx = Context(db=db, monid=monid)

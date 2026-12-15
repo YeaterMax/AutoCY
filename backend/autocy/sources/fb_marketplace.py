@@ -1,6 +1,7 @@
 """Facebook Marketplace vehicles, logged out: the free server browser first, Monid's page fetcher as fallback."""
 
 import asyncio
+import random
 import re
 import time
 from typing import Optional
@@ -8,7 +9,7 @@ from urllib.parse import quote
 
 from .. import parse, vocab
 from ..models import Listing
-from . import browser
+from . import browser, facebook
 from .base import Context, iter_json_objects
 
 SOURCE = "fb_marketplace"
@@ -137,9 +138,18 @@ def _ready(html: str) -> bool:
 
 
 async def fetch(ctx: Context, url: str, state: dict) -> str:
-    """Fetch a Marketplace page with the free browser while it works, otherwise through Monid."""
+    """Fetch a Marketplace page: as the logged-in spare account if connected (free; logged out, Facebook sends
+    data-centre addresses to the login page), else with the anonymous browser, else through Monid."""
+    if state.setdefault("account", facebook.logged_in()):
+        html = await facebook.fetch_page(url, _ready)
+        if html:
+            state["free"] = state.get("free", 0) + 1
+            await asyncio.sleep(random.uniform(1.5, 4))  # one page at a time, at a person's pace
+            return html
+        state["account"] = False
+        ctx.note("fb_marketplace: the Facebook account couldn't load Marketplace; reconnect it on the Sources page")
     if state.get("browser"):
-        html = await browser.fetch(url, ready=_ready, timeout_s=24)
+        html = await browser.fetch(url, ready=_ready, timeout_s=24, give_up=lambda u: "/login" in u)
         if html:
             state["fails"] = 0
             state["free"] = state.get("free", 0) + 1
@@ -182,7 +192,9 @@ async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: 
     pages, errors = 0, 0
     state = {"browser": use_browser}
     while queue and pages < max_pages:
-        n = min(3 if state["browser"] else concurrency, max_pages - pages)  # browser tabs are heavy on RAM
+        state.setdefault("account", facebook.logged_in())
+        # The account reads one page at a time; anonymous browser tabs are heavy on RAM.
+        n = min(1 if state["account"] else 3 if state["browser"] else concurrency, max_pages - pages)
         batch, queue = queue[:n], queue[n:]
         results = await asyncio.gather(*[_fetch_band(ctx, feed_url(center, radius, b, query), state) for b in batch],
                                        return_exceptions=True)

@@ -14,7 +14,8 @@ import logging
 import random
 import re
 import time
-from typing import Any, Iterator, Optional
+from contextlib import asynccontextmanager
+from typing import Any, Callable, Iterator, Optional
 
 from .. import parse
 from ..config import config
@@ -171,6 +172,53 @@ class _Browser:
         finally:
             await self.browser.close()
             await self.pw.stop()
+
+
+_shared: Optional[_Browser] = None
+_shared_lock = asyncio.Lock()
+_users = 0
+
+
+@asynccontextmanager
+async def session():
+    """Keep the logged-in browser open while a run or live search may use it; close it after the last one."""
+    global _users, _shared
+    _users += 1
+    try:
+        yield
+    finally:
+        _users -= 1
+        if _users == 0 and _shared is not None:
+            b, _shared = _shared, None
+            await b.__aexit__(None, None, None)
+
+
+async def fetch_page(url: str, ready: Callable[[str], bool], timeout_s: int = 30) -> Optional[str]:
+    """Load a page as the logged-in account (inside session()). None when not logged in or it never got ready."""
+    global _shared
+    if not logged_in():
+        return None
+    async with _shared_lock:
+        if _shared is None:
+            _shared = await _Browser(str(state_path())).__aenter__()
+    page = await _shared.ctx.new_page()
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        for _ in range(max(1, timeout_s // 3)):
+            if "/login" in page.url or "checkpoint" in page.url:
+                log.info("facebook: logged out (%s)", page.url[:80])
+                state_path().unlink(missing_ok=True)
+                return None
+            html = await page.content()
+            if ready(html):
+                return html
+            await asyncio.sleep(3)
+        log.info("facebook: %s never became ready", url)
+    except Exception as e:
+        log.info("facebook: %s failed: %s", url, e)
+    finally:
+        await page.close()
+    return None
 
 
 async def _pause(lo: float = 2.0, hi: float = 5.0) -> None:

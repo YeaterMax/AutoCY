@@ -15,7 +15,7 @@ from . import scrape
 from .config import config
 from .db import DB
 from .monid import BudgetExceeded, Monid
-from .sources import bazaraki, browser, fb_marketplace, telegram
+from .sources import bazaraki, browser, facebook, fb_marketplace, telegram
 from .sources.base import Context
 
 log = logging.getLogger("autocy")
@@ -123,7 +123,7 @@ async def _run(db: DB, job_id: str, f: dict[str, Any]) -> None:
             state.update(state="error", error=str(e)[:200])
 
     try:
-        async with browser.session():
+        async with browser.session(), facebook.session():
             await asyncio.gather(*[one(name, p) for name, p in job["plan"].items()])
     finally:
         await monid.close()

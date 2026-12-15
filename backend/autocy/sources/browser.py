@@ -32,8 +32,11 @@ async def _context():
     return _ctx
 
 
-async def fetch(url: str, ready: Callable[[str], bool], timeout_s: int = 45) -> Optional[str]:
-    """Load `url`, wait out a Cloudflare check, and return the HTML once `ready(html)` holds."""
+async def fetch(url: str, ready: Callable[[str], bool], timeout_s: int = 45,
+                give_up: Callable[[str], bool] = lambda page_url: False) -> Optional[str]:
+    """Load `url`, wait out a Cloudflare check, and return the HTML once `ready(html)` holds.
+
+    `give_up(page_url)` ends the wait early, e.g. when the site redirected to its login page."""
     global last_ok
     page = None
     try:
@@ -41,6 +44,9 @@ async def fetch(url: str, ready: Callable[[str], bool], timeout_s: int = 45) -> 
         page = await ctx.new_page()
         await page.goto(url, wait_until="domcontentloaded", timeout=timeout_s * 1000)
         for _ in range(timeout_s // 3):
+            if give_up(page.url):
+                log.info("browser: %s redirected to %s", url, page.url[:80])
+                break
             html = await page.content()
             if ready(html):
                 last_ok = True

@@ -208,7 +208,7 @@ async def test_marketplace_uses_free_browser_then_falls_back(tmp_path, monkeypat
             paid.append(url)
             return html
 
-    async def works(url, ready, timeout_s=45):
+    async def works(url, ready, timeout_s=45, give_up=None):
         free.append(url)
         return html if ready(html) else None
 
@@ -217,7 +217,7 @@ async def test_marketplace_uses_free_browser_then_falls_back(tmp_path, monkeypat
     await fb_marketplace.scrape(ctx, "limassol", 200, max_pages=4, sweep=True, use_browser=True)
     assert len(free) == 4 and not paid and ctx.db.get("browser_ok:fb_marketplace")
 
-    async def blocked(url, ready, timeout_s=45):
+    async def blocked(url, ready, timeout_s=45, give_up=None):
         free.append(url)
         return None
 
