@@ -153,7 +153,10 @@ class _Browser:
 
         self.pw = await async_playwright().start()
         self.browser = await self.pw.chromium.launch(channel="chromium", headless=True)
-        self.ctx = await self.browser.new_context(storage_state=self.storage, locale="en-US",
+        # Headless Chromium calls itself "HeadlessChrome"; present the same browser as a normal Chrome on Linux.
+        major = (self.browser.version or "136").split(".")[0]
+        ua = f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+        self.ctx = await self.browser.new_context(storage_state=self.storage, locale="en-US", user_agent=ua,
                                                   timezone_id="Asia/Nicosia", viewport={"width": 1280, "height": 900})
         return self
 

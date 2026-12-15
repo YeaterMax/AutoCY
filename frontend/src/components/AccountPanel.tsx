@@ -74,20 +74,23 @@ export function AccountPanel({ platform, connected, onChange }: {
             <details className="cookie-login" open={state === "puzzle"}>
               <summary>Facebook shows a puzzle or sends no code? Use your browser's login instead</summary>
               <ol className="subtle">
-                <li>On a computer, in Chrome, log in to facebook.com with the <b>spare</b> account.</li>
-                <li>Press <b>F12</b> (Mac: <b>⌥⌘I</b>) → <b>Application</b> tab → <b>Cookies</b> → <b>https://www.facebook.com</b>.</li>
-                <li>Copy the <b>Value</b> of <b>c_user</b> and of <b>xs</b> into the boxes below, then tap Connect.</li>
-                <li>Close that tab afterwards, but don't log out there.</li>
+                <li>On a computer, in Chrome, log in to facebook.com with the <b>spare</b> account (log in again if it was logged out).</li>
+                <li>Press <b>F12</b> (Mac: <b>⌥⌘I</b>) → <b>Network</b> tab → reload the page.</li>
+                <li>Click the top row (<b>www.facebook.com</b>) → <b>Headers</b> → under Request Headers, right-click <b>cookie</b> → <b>Copy value</b>.</li>
+                <li>Paste it below and tap Connect. Close that tab afterwards, but don't log out there.</li>
               </ol>
-              <input className="field" placeholder="c_user (a number)" autoComplete="off" spellCheck={false}
-                     value={form.c_user || ""} onChange={set("c_user")} />
-              <input className="field" placeholder="xs" autoComplete="off" spellCheck={false}
-                     value={form.xs || ""} onChange={set("xs")} />
-              <textarea className="field" rows={2} placeholder="…or paste a Cookie-Editor export (JSON or Header String)" autoComplete="off" spellCheck={false}
+              <textarea className="field" rows={3} placeholder="Paste the cookie value here" autoComplete="off" spellCheck={false}
                         value={form.cookies || ""} onChange={(e) => setForm({ ...form, cookies: e.target.value })} />
+              <details className="subtle">
+                <summary>Or just c_user and xs (less reliable)</summary>
+                <input className="field" placeholder="c_user (a number)" autoComplete="off" spellCheck={false}
+                       value={form.c_user || ""} onChange={set("c_user")} />
+                <input className="field" placeholder="xs" autoComplete="off" spellCheck={false}
+                       value={form.xs || ""} onChange={set("xs")} />
+              </details>
               <button className="btn primary" disabled={busy || !((form.c_user && form.xs) || form.cookies)}
-                      onClick={() => step({ step: "cookies", cookies: form.c_user && form.xs
-                        ? `c_user=${form.c_user.trim()}; xs=${form.xs.trim()}` : form.cookies })}>
+                      onClick={() => step({ step: "cookies", cookies: form.cookies
+                        ? form.cookies : `c_user=${(form.c_user || "").trim()}; xs=${(form.xs || "").trim()}` })}>
                 {busy ? <span className="spinner" /> : "Connect"}
               </button>
             </details>
