@@ -85,10 +85,7 @@ async def _marketplace(ctx: Context, p: dict[str, Any]) -> list:
             ctx, config.marketplace_center, config.marketplace_radius_km, p["pages"], sweep=True,
             concurrency=config.concurrency, use_browser=config.marketplace_browser, query=query, band=p["band"])
         if not listings and not complete:
-            if not facebook.logged_in():
-                raise RuntimeError("Facebook only shows Marketplace to a server when logged in: connect the spare "
-                                   "Facebook account (Sources → Accounts)")
-            raise RuntimeError("no page could be loaded with the Facebook account")
+            raise RuntimeError("no Marketplace page could be loaded (see the notes)")
         if make and len(listings) >= 5:
             share = sum(l.make == make for l in listings) / len(listings)
             if share < 0.5:

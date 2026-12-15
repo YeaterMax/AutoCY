@@ -155,8 +155,27 @@ PathChanged=$DATA/update-request
 [Install]
 WantedBy=multi-user.target
 EOF
+# Automatic updates: every 10 minutes, if GitHub has a newer version, ask for an update as the button does.
+cat > /etc/systemd/system/autocy-autoupdate.service <<EOF
+[Unit]
+Description=Check GitHub for a newer AutoCY
+[Service]
+Type=oneshot
+Environment=BRANCH=$BRANCH
+ExecStart=/bin/bash -c 'cd $APP && git fetch -q origin "\$BRANCH" && [ "\$\$(git rev-parse HEAD)" != "\$\$(git rev-parse FETCH_HEAD)" ] && date +%%s > $DATA/update-request || true'
+EOF
+cat > /etc/systemd/system/autocy-autoupdate.timer <<EOF
+[Unit]
+Description=Check GitHub for a newer AutoCY every 10 minutes
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+[Install]
+WantedBy=timers.target
+EOF
 systemctl daemon-reload
 systemctl enable -q --now autocy-update.path
+systemctl enable -q --now autocy-autoupdate.timer
 systemctl restart autocy
 
 echo "==> HTTPS"

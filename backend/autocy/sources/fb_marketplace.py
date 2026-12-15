@@ -15,6 +15,9 @@ from .base import Context, iter_json_objects
 SOURCE = "fb_marketplace"
 FEED_URL = ("https://www.facebook.com/marketplace/{center}/vehicles"
             "?sortBy=creation_time_descend&exact=false&radius={radius}")
+# With search words, Marketplace's search page (the vehicles feed ignores its query parameter).
+SEARCH_URL = ("https://www.facebook.com/marketplace/{center}/search/"
+              "?query={query}&sortBy=creation_time_descend&exact=false&radius={radius}")
 ITEM_URL = "https://www.facebook.com/marketplace/item/{id}/"
 # Logged out, a feed page shows only the newest ~24 listings. When a page is all newer than our last visit,
 # we may have missed some, so the feed is split into price bands (and bands into halves) until it isn't.
@@ -123,9 +126,8 @@ def split(band: Band, min_width: int = 1000) -> list[Band]:
 
 
 def feed_url(center: str, radius: int, band: Band, query: str = "") -> str:
-    url = FEED_URL.format(center=center, radius=radius)
-    if query.strip():
-        url += "&query=" + quote(query.strip())
+    url = (SEARCH_URL.format(center=center, radius=radius, query=quote(query.strip())) if query.strip()
+           else FEED_URL.format(center=center, radius=radius))
     if band[0] is not None:
         url += f"&minPrice={band[0]}"
     if band[1] is not None:

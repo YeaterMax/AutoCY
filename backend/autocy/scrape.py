@@ -26,6 +26,7 @@ def is_running() -> bool:
 SWEPT = ("bazaraki", "fb_marketplace")
 # Marketplace pages per run when they are loaded as the spare Facebook account (keeps it looking like a person).
 ACCOUNT_PAGES = 8
+PAID_PAGES = 4
 PAID = ("fb_groups", "instagram")
 CY = ZoneInfo("Asia/Nicosia")
 
@@ -80,6 +81,8 @@ async def _source(ctx: Context, name: str, force_sweep: bool = False) -> list[Li
         pages = config.marketplace_sweep_pages if sweep else config.marketplace_max_pages
         if facebook.logged_in():
             pages = min(pages, ACCOUNT_PAGES)
+        elif not ctx.db.get("browser_ok:fb_marketplace", True):
+            pages = min(pages, PAID_PAGES)  # bought from Monid: just the newest listings
         listings, complete = await fb_marketplace.scrape(ctx, config.marketplace_center, config.marketplace_radius_km,
                                                          pages, sweep=sweep, concurrency=config.concurrency,
                                                          use_browser=config.marketplace_browser)

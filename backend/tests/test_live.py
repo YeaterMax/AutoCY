@@ -17,7 +17,8 @@ def test_bazaraki_search_url_uses_only_known_parameters():
 
 def test_marketplace_feed_url_with_query():
     url = fb_marketplace.feed_url("limassol", 200, (5000, 10000), "BMW X5")
-    assert "&query=BMW%20X5" in url and "minPrice=5000" in url and "maxPrice=10000" in url
+    assert "/marketplace/limassol/search/?query=BMW%20X5" in url and "minPrice=5000" in url and "maxPrice=10000" in url
+    assert "/vehicles?" in fb_marketplace.feed_url("limassol", 200, (None, None))
 
 
 def test_plan_asks_each_platform_for_the_filters():
