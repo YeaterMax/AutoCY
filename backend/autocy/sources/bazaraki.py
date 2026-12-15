@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import time
 from typing import Optional
 from urllib.parse import urlencode
 
@@ -88,12 +89,20 @@ def parse_page(html: str) -> list[Listing]:
     return out
 
 
+BLOCKED_KEY = "browser_blocked:bazaraki"
+RETRY_BROWSER = 12 * 3600
+
+
 async def _fetch(ctx: Context, url: str, use_browser: bool) -> str:
-    if use_browser:
+    # Cloudflare keeps the server's browser waiting ~45s before it gives up: after a block, go straight to Monid
+    # for a while instead of waiting on every page.
+    if use_browser and time.time() - (ctx.db.get(BLOCKED_KEY) or 0) > RETRY_BROWSER:
         html = await browser.fetch(url, ready=lambda h: '"adverts":' in h)
         if html:
+            ctx.db.set(BLOCKED_KEY, 0)
             return html
-        ctx.note("bazaraki: free browser blocked, using Monid")
+        ctx.db.set(BLOCKED_KEY, int(time.time()))
+        ctx.note("bazaraki: Cloudflare blocked the server's browser, using Monid")
     return await ctx.monid.fetch_html(url)
 
 

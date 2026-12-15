@@ -125,3 +125,37 @@ async def test_telegram_search_keeps_partial_results_and_backs_off(tmp_path, mon
     assert [l.source_id for l in res] == ["fast/1"]  # the slow channel is cut off, the fast one kept
     assert db.get(telegram.COOLDOWN_KEY) > time.time() + 200
     assert await telegram.search(ctx, ["BMW"]) == []  # paused until the cooldown passes
+
+
+async def test_bazaraki_skips_the_blocked_browser_for_a_while(tmp_path, monkeypatch):
+    from autocy.sources import browser
+    from autocy.sources.base import Context
+
+    tries = []
+
+    async def blocked(url, ready, timeout_s=45, give_up=None):
+        tries.append(url)
+        return None
+
+    class Paid:
+        async def fetch_html(self, url, **kw):
+            return "<html>paid</html>"
+
+    monkeypatch.setattr(browser, "fetch", blocked)
+    ctx = Context(db=DB(tmp_path / "t.db"), monid=Paid())
+    assert await bazaraki._fetch(ctx, "u1", True) == "<html>paid</html>"
+    assert await bazaraki._fetch(ctx, "u2", True) == "<html>paid</html>"
+    assert tries == ["u1"]  # the second page didn't wait on Cloudflare again
+
+
+async def test_monid_without_a_key_says_so(monkeypatch, tmp_path):
+    import pytest
+
+    from autocy import monid
+
+    monkeypatch.setattr(monid.config, "monid_key", "")
+    monkeypatch.setattr(monid.config, "data_dir", tmp_path)
+    m = monid.Monid()
+    with pytest.raises(monid.MonidError, match="no Monid key"):
+        await m.run("x", "/y")
+    await m.close()

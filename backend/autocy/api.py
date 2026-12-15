@@ -169,9 +169,24 @@ async def status(_: None = Depends(auth)):
     return {"running": scrape.is_running(), "runs": db.runs(10), "monid_balance": balance,
             "month_cost": scrape.month_spent(db), "schedule": schedule(), "channels": db.channels(enabled_only=False),
             "telegram_account": telegram.account_ready(), "facebook_account": facebook.logged_in(),
-            "monid_key": bool(api_key()),
+            "monid_key": bool(api_key()), "version": _read(config.data_dir / "version").strip(),
+            "update_log": "\n".join(_read(config.data_dir / "update.log").splitlines()[-6:]),
             "sources": config.sources,
             "settings": scrape.settings(db)}
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+@app.post("/api/update")
+def update(_: None = Depends(auth)):
+    """Ask the server to update itself from GitHub (a root service watches this file and re-runs the installer)."""
+    (config.data_dir / "update-request").write_text(str(int(time.time())))
+    return {"ok": True}
 
 
 @app.post("/api/refresh")

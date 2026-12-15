@@ -137,6 +137,26 @@ EOF
 chmod +x /usr/local/bin/autocy
 systemctl daemon-reload
 systemctl enable -q autocy
+
+# "Update" button in the app: it writes $DATA/update-request; this runs the installer again as root.
+cat > /etc/systemd/system/autocy-update.service <<EOF
+[Unit]
+Description=Update AutoCY from GitHub
+[Service]
+Type=oneshot
+Environment=BRANCH=$BRANCH
+ExecStart=/bin/bash -c 'cd $APP && git fetch -q origin "\$BRANCH" && git reset -q --hard "origin/\$BRANCH" && bash deploy/install.sh > $DATA/update.log 2>&1 || echo "update failed (is the GitHub repo public?)" >> $DATA/update.log'
+EOF
+cat > /etc/systemd/system/autocy-update.path <<EOF
+[Unit]
+Description=Watch for update requests from the AutoCY app
+[Path]
+PathChanged=$DATA/update-request
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable -q --now autocy-update.path
 systemctl restart autocy
 
 echo "==> HTTPS"
@@ -155,11 +175,12 @@ for p in ${SSH_PORTS:-22}; do ufw allow "$p/tcp" >/dev/null; done
 ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && ufw --force enable >/dev/null
 echo "Firewall: allowing SSH on port(s) ${SSH_PORTS:-22}, plus 80 and 443"
 
-clear
+clear 2>/dev/null || true
 echo "AutoCY is running at:  https://$HOST"
 echo "Firewall: SSH port(s) ${SSH_PORTS:-22}, plus 80 and 443 are open"
 echo "Open it on your phone and use 'Add to Home Screen'."
 echo
+echo "$(git -C "$APP" rev-parse --short HEAD) $(date -u +%Y-%m-%dT%H:%MZ)" > "$DATA/version"
 echo "App password:  $(sed -n 's/^AUTOCY_PASSWORD=//p' "$ENV_FILE")"
 echo
 echo "Next, in the app under Sources: add the Monid key, connect Telegram and Facebook (spare accounts),"

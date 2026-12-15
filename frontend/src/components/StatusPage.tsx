@@ -83,6 +83,16 @@ export function StatusPage() {
       </div>
 
       <div className="panel">
+        <h3>App</h3>
+        <p className="subtle" style={{ marginTop: 0 }}>Version {s.version || "unknown"}</p>
+        <button className="btn" onClick={async () => {
+          await api.update();
+          setMsg("Updating from GitHub; the app restarts in a few minutes. The repo must be public while it downloads.");
+        }}>Update now</button>
+        {s.update_log && <pre className="subtle account-msg">{s.update_log}</pre>}
+      </div>
+
+      <div className="panel">
         <h3>Accounts</h3>
         <AccountPanel platform="telegram" connected={s.telegram_account} onChange={load} />
         <AccountPanel platform="facebook" connected={s.facebook_account} onChange={load} />

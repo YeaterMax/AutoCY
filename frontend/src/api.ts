@@ -96,6 +96,8 @@ export type Status = {
   telegram_account: boolean;
   facebook_account: boolean;
   monid_key: boolean;
+  version: string;
+  update_log: string;
   sources: string[];
   settings: Settings;
 };
@@ -154,6 +156,7 @@ export const api = {
   accountStep: (platform: "telegram" | "facebook", body: Record<string, string>) =>
     req<LoginState>(`/api/accounts/${platform}`, { method: "POST", body: JSON.stringify(body) }),
   accountLogout: (platform: "telegram" | "facebook") => req(`/api/accounts/${platform}`, { method: "DELETE" }),
+  update: () => req("/api/update", { method: "POST" }),
   setMonidKey: (key: string) =>
     req<{ ok: boolean; balance?: number; error?: string }>("/api/monid", { method: "PUT", body: JSON.stringify({ key }) }),
   setSettings: (s: Settings) => req<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),

@@ -59,6 +59,8 @@ class Monid:
             data = r.json()
         except ValueError:
             raise MonidError(f"{path}: HTTP {r.status_code} {r.text[:200]}")
+        if r.status_code == 401:
+            raise MonidError("Monid rejected the key: check it on the Sources page (Costs)")
         if r.status_code >= 400:
             msg = (data.get("error") or {}).get("message") or data.get("message") or r.status_code
             raise MonidError(f"{path}: {msg}")
@@ -71,6 +73,8 @@ class Monid:
     async def run(self, provider: str, endpoint: str, *, body: Optional[dict] = None,
                   query: Optional[dict] = None, estimate: float = 0.01, timeout: float = 240) -> Any:
         """Start a run, wait for it, and return its output (downloading it if stored remotely)."""
+        if not api_key():
+            raise MonidError("no Monid key yet: add it on the Sources page (Costs)")
         if self.budget is not None and self.spent + estimate > self.budget:
             raise BudgetExceeded(f"Monid budget of ${self.budget:.2f} for this run reached")
         payload: dict[str, Any] = {"provider": provider, "endpoint": endpoint}
