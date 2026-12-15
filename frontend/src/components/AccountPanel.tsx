@@ -75,14 +75,19 @@ export function AccountPanel({ platform, connected, onChange }: {
               <summary>Facebook shows a puzzle or sends no code? Use your browser's login instead</summary>
               <ol className="subtle">
                 <li>On a computer, in Chrome, log in to facebook.com with the <b>spare</b> account.</li>
-                <li>Add the free <a href="https://chromewebstore.google.com/detail/cookie-editor/hlkenndednhfkekhgcdicdfddnkalmdm" target="_blank" rel="noreferrer">Cookie-Editor</a> extension.</li>
-                <li>On facebook.com, open Cookie-Editor → <b>Export</b> → <b>JSON</b> (it copies them).</li>
-                <li>Paste here and tap Connect. Then just close that tab; don't log out there.</li>
+                <li>Press <b>F12</b> (Mac: <b>⌥⌘I</b>) → <b>Application</b> tab → <b>Cookies</b> → <b>https://www.facebook.com</b>.</li>
+                <li>Copy the <b>Value</b> of <b>c_user</b> and of <b>xs</b> into the boxes below, then tap Connect.</li>
+                <li>Close that tab afterwards, but don't log out there.</li>
               </ol>
-              <textarea className="field" rows={3} placeholder="Paste the cookies here" autoComplete="off" spellCheck={false}
+              <input className="field" placeholder="c_user (a number)" autoComplete="off" spellCheck={false}
+                     value={form.c_user || ""} onChange={set("c_user")} />
+              <input className="field" placeholder="xs" autoComplete="off" spellCheck={false}
+                     value={form.xs || ""} onChange={set("xs")} />
+              <textarea className="field" rows={2} placeholder="…or paste a Cookie-Editor export (JSON or Header String)" autoComplete="off" spellCheck={false}
                         value={form.cookies || ""} onChange={(e) => setForm({ ...form, cookies: e.target.value })} />
-              <button className="btn primary" disabled={busy || !form.cookies}
-                      onClick={() => step({ step: "cookies", cookies: form.cookies })}>
+              <button className="btn primary" disabled={busy || !((form.c_user && form.xs) || form.cookies)}
+                      onClick={() => step({ step: "cookies", cookies: form.c_user && form.xs
+                        ? `c_user=${form.c_user.trim()}; xs=${form.xs.trim()}` : form.cookies })}>
                 {busy ? <span className="spinner" /> : "Connect"}
               </button>
             </details>

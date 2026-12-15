@@ -340,7 +340,12 @@ def parse_cookies(text: str) -> list[dict[str, Any]]:
     pairs: dict[str, tuple[str, Optional[float]]] = {}
     try:
         data = json.loads(text)
-        items = data.get("cookies", []) if isinstance(data, dict) else data
+        items: Any = data
+        if isinstance(data, dict):
+            lists = [v for v in data.values() if isinstance(v, list)]
+            items = data["cookies"] if isinstance(data.get("cookies"), list) else lists[0] if lists else []
+            if not items and "c_user" in data:  # {"c_user": "...", "xs": "..."}
+                items = [{"name": k, "value": v} for k, v in data.items() if isinstance(v, str)]
         for c in items if isinstance(items, list) else []:
             if isinstance(c, dict) and c.get("name") and "facebook" in str(c.get("domain", "facebook")):
                 exp = c.get("expirationDate") or c.get("expires")
@@ -361,13 +366,28 @@ def parse_cookies(text: str) -> list[dict[str, Any]]:
             for k, (v, exp) in pairs.items() if k and v]
 
 
+def _describe(text: str) -> str:
+    """What was pasted, without repeating any values (they're secret)."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return f"got text with {len(re.findall(r'[^;=\\s]+=', text))} name=value pairs"
+    if isinstance(data, dict):
+        keys = ", ".join(list(data)[:6])
+        enc = any(isinstance(v, str) and len(v) > 200 for v in data.values())
+        return f"got a JSON object with {keys}" + (": it looks encrypted, so it's from a different extension" if enc else "")
+    if isinstance(data, list):
+        return f"got a list of {len(data)} cookies, none of them Facebook's login"
+    return "got something that isn't cookies"
+
+
 async def import_cookies(text: str) -> dict[str, str]:
     """Use a login made in your own browser (when Facebook shows the server a puzzle instead of logging in)."""
     cookies = parse_cookies(text)
     missing = [n for n in _NEEDED if n not in {c["name"] for c in cookies}]
     if missing:
-        return {"state": "error", "message": f"Those cookies don't include {' and '.join(missing)}: copy them again "
-                                             "while logged in to facebook.com with the spare account."}
+        return {"state": "error", "message": f"Those cookies don't include {' and '.join(missing)} ({_describe(text)}). "
+                                             "Easiest: fill in the c_user and xs boxes instead."}
     path = state_path()
     path.write_text(json.dumps({"cookies": cookies, "origins": []}))
     path.chmod(0o600)
