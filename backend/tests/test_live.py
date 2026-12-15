@@ -194,6 +194,8 @@ def test_marketplace_reads_a_make_fully_once_a_week(tmp_path, monkeypatch):
 
 
 async def test_bazaraki_reads_many_pages_of_a_make_in_parallel(tmp_path, monkeypatch):
+    import gzip
+    from pathlib import Path
     from autocy.sources.base import Context
 
     page = gzip.decompress((Path(__file__).parent / "fixtures" / "bazaraki_list.html.gz").read_bytes()).decode()
@@ -206,5 +208,5 @@ async def test_bazaraki_reads_many_pages_of_a_make_in_parallel(tmp_path, monkeyp
     monkeypatch.setattr(bazaraki, "_fetch", fake_fetch)
     ctx = Context(db=DB(tmp_path / "t.db"), monid=None)
     listings, _ = await bazaraki.search(ctx, False, 5, 3, make="BMW")
-    assert len(asked) == 5 and asked[-1].endswith("page=5") or "page=5" in " ".join(asked)
+    assert len(asked) == 5 and "page=5" in " ".join(asked)
     assert len(listings) >= 60
