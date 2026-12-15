@@ -286,6 +286,7 @@ class LoginStep(BaseModel):
     email: str = ""
     password: str = ""
     code: str = ""
+    cookies: str = ""
 
 
 async def _login_step(platform: str, body: LoginStep) -> dict[str, str]:
@@ -294,6 +295,14 @@ async def _login_step(platform: str, body: LoginStep) -> dict[str, str]:
             await stale.close()
             _logins.pop(name, None)
     cur = _logins.get(platform)
+    if body.step == "cookies" and platform == "facebook":
+        if cur:
+            await cur.close()
+            _logins.pop(platform, None)
+        result = await facebook.import_cookies(body.cookies)
+        if result["state"] == "ok":
+            _facebook_on()
+        return result
     if body.step == "cancel" or (body.step == "start" and cur):
         if cur:
             await cur.close()
@@ -312,14 +321,19 @@ async def _login_step(platform: str, body: LoginStep) -> dict[str, str]:
         result = await cur.password(body.password)
     else:
         result = await cur.check()
-    if result["state"] in ("ok", "error", "keys"):
+    if result["state"] in ("ok", "error", "keys", "puzzle"):
         await cur.close()
         _logins.pop(platform, None)
-    if result["state"] == "ok" and platform == "facebook" and db.get("settings"):
-        # Facebook groups were off because they were paid; with the account they're free.
-        st = db.get("settings")
-        db.set("settings", {**st, "sources_off": [x for x in st.get("sources_off", []) if x != "fb_groups"]})
+    if result["state"] == "ok" and platform == "facebook":
+        _facebook_on()
     return result
+
+
+def _facebook_on() -> None:
+    """Facebook groups were off because they were paid; with the account they're free."""
+    st = db.get("settings")
+    if st:
+        db.set("settings", {**st, "sources_off": [x for x in st.get("sources_off", []) if x != "fb_groups"]})
 
 
 @app.post("/api/accounts/{platform}")

@@ -259,3 +259,8 @@ img { display: block; }
 .login-form { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
 .account > .btn { margin-top: 6px; }
 .account-msg { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
+
+.cookie-login { margin-top: 8px; }
+.cookie-login summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+.cookie-login ol { margin: 8px 0; padding-left: 20px; line-height: 1.5; }
+.cookie-login textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; margin-bottom: 8px; }

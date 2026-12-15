@@ -330,6 +330,67 @@ async def discover_groups(ctx: Context, terms: list[str]) -> int:
 
 # --- login from the app ---------------------------------------------------------
 
+_NEEDED = ("c_user", "xs")
+
+
+def parse_cookies(text: str) -> list[dict[str, Any]]:
+    """Cookies copied from a browser where the spare account is logged in, in whatever form they came:
+    a Cookie-Editor / EditThisCookie JSON export, a {"cookies": [...]} file, a cookies.txt, or "name=value; ..."."""
+    text = (text or "").strip()
+    pairs: dict[str, tuple[str, Optional[float]]] = {}
+    try:
+        data = json.loads(text)
+        items = data.get("cookies", []) if isinstance(data, dict) else data
+        for c in items if isinstance(items, list) else []:
+            if isinstance(c, dict) and c.get("name") and "facebook" in str(c.get("domain", "facebook")):
+                exp = c.get("expirationDate") or c.get("expires")
+                pairs[str(c["name"])] = (str(c.get("value", "")), float(exp) if exp and float(exp) > 0 else None)
+    except (ValueError, TypeError, AttributeError):
+        for line in text.splitlines():
+            cols = line.split("\t")
+            if len(cols) >= 7 and "facebook" in cols[0]:  # cookies.txt
+                pairs[cols[5]] = (cols[6].strip(), float(cols[4]) if cols[4].strip().isdigit() and int(cols[4]) else None)
+        if not pairs:
+            for part in re.split(r";\s*|\n", text.removeprefix("Cookie:").removeprefix("cookie:")):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    pairs[k.strip()] = (v.strip(), None)
+    year = time.time() + 365 * 86400
+    return [{"name": k, "value": v, "domain": ".facebook.com", "path": "/", "expires": exp or year,
+             "httpOnly": k in ("xs", "fr", "datr", "sb"), "secure": True, "sameSite": "None"}
+            for k, (v, exp) in pairs.items() if k and v]
+
+
+async def import_cookies(text: str) -> dict[str, str]:
+    """Use a login made in your own browser (when Facebook shows the server a puzzle instead of logging in)."""
+    cookies = parse_cookies(text)
+    missing = [n for n in _NEEDED if n not in {c["name"] for c in cookies}]
+    if missing:
+        return {"state": "error", "message": f"Those cookies don't include {' and '.join(missing)}: copy them again "
+                                             "while logged in to facebook.com with the spare account."}
+    path = state_path()
+    path.write_text(json.dumps({"cookies": cookies, "origins": []}))
+    path.chmod(0o600)
+    b = await _Browser(str(path)).__aenter__()
+    try:
+        page = await b.ctx.new_page()
+        await page.goto(HOME, wait_until="domcontentloaded", timeout=60000)
+        await _pause(3, 5)
+        if "/login" in page.url or "checkpoint" in page.url or not await b.has_session():
+            path.unlink(missing_ok=True)
+            return {"state": "error", "message": "Facebook didn't accept that login from the server "
+                                                 f"({'security check' if 'checkpoint' in page.url else 'logged out'}). "
+                                                 "Log in again in your browser and copy fresh cookies."}
+        await b.save()
+        return {"state": "ok", "message": "Connected with the login from your browser."}
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        await b.browser.close()
+        await b.pw.stop()
+
+
 class Login:
     """One login attempt, driven step by step from the app (email+password, then maybe a code)."""
 
@@ -345,6 +406,9 @@ class Login:
             await self.close()
             return {"state": "ok"}
         text = (await self.page.inner_text("body"))[:600]
+        if re.search(r"arkose|captcha|matchkey|confirm (that )?you.re human|prove you.re not a robot", text, re.I):
+            return {"state": "puzzle", "message": "Facebook wants the server to solve a puzzle, which it can't. "
+                                                  "Use the login from your own browser instead (below)."}
         code_box = await self.page.query_selector(
             'input[name="approvals_code"], input[autocomplete="one-time-code"], input[name="email_code"], '
             'input[type="text"][inputmode="numeric"], input[type="number"]')

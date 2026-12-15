@@ -47,7 +47,7 @@ export function AccountPanel({ platform, connected, onChange }: {
     <div className="account">
       <div className="name"><b>{name}</b> <span className="subtle">· not connected</span></div>
       <p className="subtle">{INTRO[platform]}</p>
-      {(!state || state === "error" || state === "keys" || state === "cancelled") && (
+      {(!state || state === "error" || state === "keys" || state === "cancelled" || state === "puzzle") && (
         platform === "telegram" ? (
           <div className="login-form">
             <input className="field" placeholder="Phone number, e.g. +357 99 123456" inputMode="tel" value={form.phone || ""} onChange={set("phone")} />
@@ -71,6 +71,21 @@ export function AccountPanel({ platform, connected, onChange }: {
               {busy ? <span className="spinner" /> : "Log in"}
             </button>
             <p className="subtle">The server's browser logs in once and keeps the session. The password isn't stored.</p>
+            <details className="cookie-login" open={state === "puzzle"}>
+              <summary>Facebook shows a puzzle or sends no code? Use your browser's login instead</summary>
+              <ol className="subtle">
+                <li>On a computer, in Chrome, log in to facebook.com with the <b>spare</b> account.</li>
+                <li>Add the free <a href="https://chromewebstore.google.com/detail/cookie-editor/hlkenndednhfkekhgcdicdfddnkalmdm" target="_blank" rel="noreferrer">Cookie-Editor</a> extension.</li>
+                <li>On facebook.com, open Cookie-Editor → <b>Export</b> → <b>JSON</b> (it copies them).</li>
+                <li>Paste here and tap Connect. Then just close that tab; don't log out there.</li>
+              </ol>
+              <textarea className="field" rows={3} placeholder="Paste the cookies here" autoComplete="off" spellCheck={false}
+                        value={form.cookies || ""} onChange={(e) => setForm({ ...form, cookies: e.target.value })} />
+              <button className="btn primary" disabled={busy || !form.cookies}
+                      onClick={() => step({ step: "cookies", cookies: form.cookies })}>
+                {busy ? <span className="spinner" /> : "Connect"}
+              </button>
+            </details>
           </div>
         )
       )}
@@ -95,7 +110,7 @@ export function AccountPanel({ platform, connected, onChange }: {
         </div>
       )}
       {st?.message && state !== "ok" && <p className="subtle account-msg">{st.message}</p>}
-      {state && !["error", "keys", "cancelled", "ok"].includes(state) && (
+      {state && !["error", "keys", "cancelled", "ok", "puzzle"].includes(state) && (
         <button className="btn" onClick={() => { step({ step: "cancel" }); setForm({}); }}>Cancel</button>
       )}
     </div>

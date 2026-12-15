@@ -120,3 +120,25 @@ def test_account_never_sweeps_marketplace_and_reads_few_pages(tmp_path, monkeypa
     assert not scrape.sweep_due(db, "fb_marketplace") and scrape.sweep_due(db, "bazaraki")
     p = live.plan({"make": ["BMW", "Audi", "Kia"]}, [])
     assert p["fb_marketplace"]["pages"] == 1 and len(p["fb_marketplace"]["queries"]) == 2
+
+
+def test_cookies_from_a_browser_in_any_form():
+    from autocy.sources.facebook import parse_cookies
+
+    editor = '[{"domain":".facebook.com","name":"c_user","value":"100","expirationDate":1999999999},' \
+             '{"domain":".facebook.com","name":"xs","value":"a%3Ab"},{"domain":".google.com","name":"x","value":"y"}]'
+    for text in (editor, "c_user=100; xs=a%3Ab; datr=zz", "Cookie: c_user=100; xs=a%3Ab",
+                 ".facebook.com\tTRUE\t/\tTRUE\t1999999999\tc_user\t100\n.facebook.com\tTRUE\t/\tTRUE\t0\txs\ta%3Ab"):
+        got = {c["name"]: c for c in parse_cookies(text)}
+        assert got["c_user"]["value"] == "100" and got["xs"]["value"] == "a%3Ab", text
+        assert "x" not in got and got["xs"]["httpOnly"] and got["xs"]["domain"] == ".facebook.com"
+
+
+def test_cookie_import_needs_the_login_cookies(tmp_path, monkeypatch):
+    import asyncio
+    from autocy.sources import facebook
+
+    monkeypatch.setattr(facebook, "state_path", lambda: tmp_path / "facebook.json")
+    r = asyncio.run(facebook.import_cookies("datr=1; sb=2"))
+    assert r["state"] == "error" and "c_user" in r["message"]
+    assert not (tmp_path / "facebook.json").exists()
