@@ -24,6 +24,8 @@ def is_running() -> bool:
 
 
 SWEPT = ("bazaraki", "fb_marketplace")
+# Marketplace pages per run when they are loaded as the spare Facebook account (keeps it looking like a person).
+ACCOUNT_PAGES = 8
 PAID = ("fb_groups", "instagram")
 CY = ZoneInfo("Asia/Nicosia")
 
@@ -51,6 +53,8 @@ def run_budget(db: DB) -> float | None:
 
 
 def sweep_due(db: DB, source: str) -> bool:
+    if source == "fb_marketplace" and facebook.logged_in():
+        return False  # hundreds of page loads would get the spare Facebook account locked
     last = db.get(f"sweep:{source}", 0)
     tried = db.get(f"sweep_try:{source}", 0)
     now = time.time()
@@ -74,6 +78,8 @@ async def _source(ctx: Context, name: str, force_sweep: bool = False) -> list[Li
         return await bazaraki.scrape(ctx, config.bazaraki_max_pages, config.bazaraki_browser)
     if name == "fb_marketplace":
         pages = config.marketplace_sweep_pages if sweep else config.marketplace_max_pages
+        if facebook.logged_in():
+            pages = min(pages, ACCOUNT_PAGES)
         listings, complete = await fb_marketplace.scrape(ctx, config.marketplace_center, config.marketplace_radius_km,
                                                          pages, sweep=sweep, concurrency=config.concurrency,
                                                          use_browser=config.marketplace_browser)

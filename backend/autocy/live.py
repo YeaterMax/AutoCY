@@ -59,7 +59,10 @@ def plan(f: dict[str, Any], sources_off: list[str]) -> dict[str, dict[str, Any]]
     if "fb_marketplace" in wanted:
         model = models[0] if len(makes) == 1 and len(models) == 1 else ""
         queries = [(f"{m} {model} {q}".strip(), m) for m in makes] or [(q, None)]
-        out["fb_marketplace"] = {"queries": queries, "band": price, "pages": max(2, 4 // len(queries))}
+        # Through the spare Facebook account, keep it to a page or two per search.
+        pages = 1 if facebook.logged_in() else max(2, 4 // len(queries))
+        out["fb_marketplace"] = {"queries": queries[:2] if facebook.logged_in() else queries, "band": price,
+                                 "pages": pages}
     terms = telegram.search_terms(makes, q)
     if "telegram" in wanted and terms:
         out["telegram"] = {"terms": terms}

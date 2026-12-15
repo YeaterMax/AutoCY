@@ -61,13 +61,14 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
 
 ## Server setup
 
-On a fresh Ubuntu 22.04/24.04 server, as root (the repo is public; it holds no keys):
+On a fresh Ubuntu 22.04/24.04 server, as root, with the repo public while it downloads (it holds no keys):
 
 ```sh
-BRANCH=main bash <(curl -fsSL "https://raw.githubusercontent.com/YeaterMax/AutoCY/main/deploy/install.sh?nocache=$(date +%s)")
+BRANCH=claude/cyprus-car-listings-pwa-td60me bash <(curl -fsSL "https://raw.githubusercontent.com/YeaterMax/AutoCY/claude/cyprus-car-listings-pwa-td60me/deploy/install.sh?nocache=$(date +%s)")
 ```
 
-It asks for an app password (and optionally a Monid key), then prints the app's URL. Then, in the app,
+It asks for an app password and a Monid key (Bazaraki blocks data-centre browsers, so Bazaraki is read through
+Monid, ~$0.10/day), then prints the app's URL. Then, in the app,
 Sources → Accounts:
 
 - **Telegram**: phone number of a spare account, the code Telegram sends, and (once) the api_id/api_hash from

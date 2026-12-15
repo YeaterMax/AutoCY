@@ -222,6 +222,10 @@ class LoginStep(BaseModel):
 
 
 async def _login_step(platform: str, body: LoginStep) -> dict[str, str]:
+    for name, stale in list(_logins.items()):  # a login left half-way keeps a browser open: drop it after 10 min
+        if time.time() - stale.started > 600:
+            await stale.close()
+            _logins.pop(name, None)
     cur = _logins.get(platform)
     if body.step == "cancel" or (body.step == "start" and cur):
         if cur:
@@ -244,6 +248,10 @@ async def _login_step(platform: str, body: LoginStep) -> dict[str, str]:
     if result["state"] in ("ok", "error", "keys"):
         await cur.close()
         _logins.pop(platform, None)
+    if result["state"] == "ok" and platform == "facebook" and db.get("settings"):
+        # Facebook groups were off because they were paid; with the account they're free.
+        st = db.get("settings")
+        db.set("settings", {**st, "sources_off": [x for x in st.get("sources_off", []) if x != "fb_groups"]})
     return result
 
 

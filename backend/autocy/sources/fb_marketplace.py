@@ -211,6 +211,8 @@ async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: 
                 return out, False
             if not times:
                 errors += 1
+                if state.get("account"):
+                    ctx.note(f"fb_marketplace: a page loaded as the account had no listings ({band})")
             out += listings
             key = f"fbm_seen:{center}:{radius}:{query + ':' if query else ''}{band[0]}-{band[1]}"
             since = ctx.db.get(key) or time.time() - FIRST_WINDOW

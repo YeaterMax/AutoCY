@@ -193,15 +193,20 @@ async def session():
             await b.__aexit__(None, None, None)
 
 
-async def fetch_page(url: str, ready: Callable[[str], bool], timeout_s: int = 30) -> Optional[str]:
-    """Load a page as the logged-in account (inside session()). None when not logged in or it never got ready."""
+async def _browser() -> _Browser:
+    """The shared logged-in browser (one Chromium for groups, Marketplace and discovery)."""
     global _shared
-    if not logged_in():
-        return None
     async with _shared_lock:
         if _shared is None:
             _shared = await _Browser(str(state_path())).__aenter__()
-    page = await _shared.ctx.new_page()
+    return _shared
+
+
+async def fetch_page(url: str, ready: Callable[[str], bool], timeout_s: int = 30) -> Optional[str]:
+    """Load a page as the logged-in account (inside session()). None when not logged in or it never got ready."""
+    if not logged_in():
+        return None
+    page = await (await _browser()).ctx.new_page()
     try:
         await page.goto(url, wait_until="domcontentloaded", timeout=60000)
         for _ in range(max(1, timeout_s // 3)):
@@ -264,8 +269,8 @@ async def scrape_groups(ctx: Context, max_groups: int = 20) -> list[Listing]:
     """Read the newest posts of each enabled group (least recently read first)."""
     groups = sorted(ctx.db.channels("fb_group"), key=lambda g: g["last_checked"] or 0)[:max_groups]
     out: list[Listing] = []
-    async with _Browser(str(state_path())) as b:
-        page = await b.ctx.new_page()
+    async with session():
+        page = await (await _browser()).ctx.new_page()
         for g in groups:
             since = int(g["cursor"] or 0) or int(time.time() - config.backfill_days * 86400)
             url = g["handle"].rstrip("/") + "/?sorting_setting=CHRONOLOGICAL"
@@ -284,6 +289,9 @@ async def scrape_groups(ctx: Context, max_groups: int = 20) -> list[Listing]:
                 ctx.note(f"facebook: {g['handle']} failed: {e}")
                 continue
             posts = extract_posts(blobs)
+            if not posts:  # the page loaded but nothing in it looked like a post: Facebook changed, or a wall
+                ctx.note(f"facebook: no posts read from {g['handle']} ({len(blobs)} JSON blocks, ended at "
+                         f"{page.url[:80]})")
             title = g["title"] if g["title"] and not g["title"].startswith("http") else ""
             found = [l for p in posts if (p.get("created") or since) >= since
                      and (l := post_to_listing(g["handle"], title, p))]
@@ -292,6 +300,7 @@ async def scrape_groups(ctx: Context, max_groups: int = 20) -> list[Listing]:
                                   hits=g["hits"] + len(found), checks=g["checks"] + 1)
             out += found
             await _pause(4, 9)
+        await page.close()
     return out
 
 
@@ -300,8 +309,8 @@ async def discover_groups(ctx: Context, terms: list[str]) -> int:
     added = 0
     from .telegram import looks_relevant
 
-    async with _Browser(str(state_path())) as b:
-        page = await b.ctx.new_page()
+    async with session():
+        page = await (await _browser()).ctx.new_page()
         for term in terms:
             try:
                 blobs = await _read(page, f"https://www.facebook.com/search/groups/?q={term}", scrolls=2)
@@ -315,6 +324,7 @@ async def discover_groups(ctx: Context, terms: list[str]) -> int:
                 if looks_relevant(name, url):
                     added += ctx.db.add_channel("fb_group", url, name, "group")
             await _pause(3, 7)
+        await page.close()
     return added
 
 

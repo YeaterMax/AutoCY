@@ -203,6 +203,7 @@ class Login:
     def __init__(self):
         self.client = None
         self.phone = ""
+        self.started = time.time()
 
     async def start(self, phone: str, api_id: str = "", api_hash: str = "") -> dict[str, str]:
         if str(api_id).strip() and api_hash.strip():

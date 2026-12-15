@@ -108,3 +108,15 @@ async def test_marketplace_uses_the_facebook_account_when_connected(tmp_path, mo
     ctx = Context(db=DB(tmp_path / "t.db"), monid=NoMonid())
     listings, _ = await fb_marketplace.scrape(ctx, "limassol", 200, 3, sweep=True, use_browser=True)
     assert len(via_account) == 3 and not via_anon and listings
+
+
+def test_account_never_sweeps_marketplace_and_reads_few_pages(tmp_path, monkeypatch):
+    from autocy import live, scrape
+    from autocy.db import DB
+
+    db = DB(tmp_path / "t.db")
+    assert scrape.sweep_due(db, "fb_marketplace")
+    monkeypatch.setattr(facebook, "logged_in", lambda: True)
+    assert not scrape.sweep_due(db, "fb_marketplace") and scrape.sweep_due(db, "bazaraki")
+    p = live.plan({"make": ["BMW", "Audi", "Kia"]}, [])
+    assert p["fb_marketplace"]["pages"] == 1 and len(p["fb_marketplace"]["queries"]) == 2

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-time setup for an Ubuntu 22.04/24.04 server. Run as root:
-#   BRANCH=main bash <(curl -fsSL https://raw.githubusercontent.com/YeaterMax/AutoCY/main/deploy/install.sh)
+#   BRANCH=claude/cyprus-car-listings-pwa-td60me bash <(curl -fsSL https://raw.githubusercontent.com/YeaterMax/AutoCY/claude/cyprus-car-listings-pwa-td60me/deploy/install.sh)
+# (the repo must be public while it downloads; make it private again afterwards)
 # Re-running it is safe; it updates the code and keeps your settings.
 set -euo pipefail
 
@@ -52,8 +53,9 @@ fi
 echo "==> Settings"
 if [ ! -f "$ENV_FILE" ]; then
   PASSWORD=$(ask_secret 'Choose a password for the app: ')
-  echo "Monid is only a paid fallback for when the server's free browser is blocked."
-  MONID=$(ask_secret 'Monid API key (Enter to skip): ')
+  echo "Monid reads Bazaraki for this server (Bazaraki blocks data-centre browsers): about \$0.10 a day,"
+  echo "capped by the monthly limit in the app. Without it there are no Bazaraki ads."
+  MONID=$(ask_secret 'Monid API key (from app.monid.ai/access/api-keys): ')
   # Telegram and Facebook accounts are connected later, in the app (Sources -> Accounts).
   TG_ID="" TG_HASH=""
   install -m 640 -o root -g autocy /dev/null "$ENV_FILE"
