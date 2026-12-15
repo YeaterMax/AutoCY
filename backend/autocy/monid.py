@@ -1,6 +1,7 @@
 """Minimal async client for the Monid API (same calls the `monid` CLI makes)."""
 
 import asyncio
+import json
 import logging
 from typing import Any, Optional
 
@@ -21,11 +22,31 @@ class BudgetExceeded(MonidError):
     pass
 
 
+def key_path():
+    return config.data_dir / "monid.json"
+
+
+def api_key() -> str:
+    """The Monid key: from the env file, or as entered in the app."""
+    if config.monid_key:
+        return config.monid_key
+    try:
+        return str(json.loads(key_path().read_text())["key"])
+    except (OSError, ValueError, KeyError):
+        return ""
+
+
+def save_key(key: str) -> None:
+    path = key_path()
+    path.write_text(json.dumps({"key": key.strip()}))
+    path.chmod(0o600)
+
+
 class Monid:
     def __init__(self, budget_usd: Optional[float] = None):
         self.budget = budget_usd
         self.spent = 0.0
-        headers = {"Authorization": f"Bearer {config.monid_key or 'injected-by-proxy'}"}
+        headers = {"Authorization": f"Bearer {api_key() or 'injected-by-proxy'}"}
         self.http = httpx.AsyncClient(base_url=config.monid_url, headers=headers, timeout=60,
                                       verify=config.ca_bundle or True)
 

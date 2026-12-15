@@ -20,7 +20,7 @@ from . import discovery, live, scrape
 from .sources import facebook, telegram
 from .config import config
 from .db import DB
-from .monid import Monid
+from .monid import Monid, api_key, save_key
 
 log = logging.getLogger("autocy")
 CY = ZoneInfo("Asia/Nicosia")
@@ -169,6 +169,7 @@ async def status(_: None = Depends(auth)):
     return {"running": scrape.is_running(), "runs": db.runs(10), "monid_balance": balance,
             "month_cost": scrape.month_spent(db), "schedule": schedule(), "channels": db.channels(enabled_only=False),
             "telegram_account": telegram.account_ready(), "facebook_account": facebook.logged_in(),
+            "monid_key": bool(api_key()),
             "sources": config.sources,
             "settings": scrape.settings(db)}
 
@@ -192,6 +193,22 @@ def set_schedule(body: Schedule, _: None = Depends(auth)):
     times = sorted({t for t in body.times if len(t) == 5 and t[2] == ":"})[:5]  # at most 5 runs a day
     db.set("schedule", {"times": times, "days": sorted(set(body.days)), "enabled": body.enabled})
     return schedule()
+
+
+class MonidKey(BaseModel):
+    key: str
+
+
+@app.put("/api/monid")
+async def set_monid_key(body: MonidKey, _: None = Depends(auth)):
+    save_key(body.key)
+    m = Monid()
+    try:
+        return {"ok": True, "balance": await m.balance()}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
+    finally:
+        await m.close()
 
 
 class Settings(BaseModel):

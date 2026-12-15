@@ -95,6 +95,7 @@ export type Status = {
   channels: Channel[];
   telegram_account: boolean;
   facebook_account: boolean;
+  monid_key: boolean;
   sources: string[];
   settings: Settings;
 };
@@ -153,6 +154,8 @@ export const api = {
   accountStep: (platform: "telegram" | "facebook", body: Record<string, string>) =>
     req<LoginState>(`/api/accounts/${platform}`, { method: "POST", body: JSON.stringify(body) }),
   accountLogout: (platform: "telegram" | "facebook") => req(`/api/accounts/${platform}`, { method: "DELETE" }),
+  setMonidKey: (key: string) =>
+    req<{ ok: boolean; balance?: number; error?: string }>("/api/monid", { method: "PUT", body: JSON.stringify({ key }) }),
   setSettings: (s: Settings) => req<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
   addChannel: (platform: string, handle: string) =>
     req("/api/channels", { method: "POST", body: JSON.stringify({ platform, handle }) }),

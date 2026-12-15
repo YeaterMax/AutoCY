@@ -21,6 +21,8 @@ export function StatusPage() {
   const [newCh, setNewCh] = useState({ platform: "telegram", handle: "" });
   const [msg, setMsg] = useState("");
   const [limit, setLimit] = useState<string | null>(null);
+  const [monidKey, setMonidKey] = useState("");
+  const [monidMsg, setMonidMsg] = useState("");
 
   const load = () => api.status().then((x) => { setS(x); setSched((cur) => cur || x.schedule); });
   useEffect(() => {
@@ -88,6 +90,23 @@ export function StatusPage() {
 
       <div className="panel">
         <h3>Costs</h3>
+        <div className="login-form" style={{ marginTop: 0 }}>
+          <span>
+            Monid key {s.monid_key ? <span className="subtle">· saved</span> : <span className="subtle">· needed for Bazaraki</span>}
+          </span>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input className="field" type="password" autoComplete="off" placeholder={s.monid_key ? "Replace key" : "monid_live_…"}
+                   value={monidKey} onChange={(e) => setMonidKey(e.target.value)} />
+            <button className="btn" disabled={!monidKey.trim()} onClick={async () => {
+              const r = await api.setMonidKey(monidKey.trim());
+              setMonidMsg(r.ok ? `Saved. Balance $${(r.balance ?? 0).toFixed(2)}` : `Saved, but Monid said: ${r.error}`);
+              setMonidKey("");
+              load();
+            }}>Save</button>
+          </div>
+          {monidMsg && <span className="subtle">{monidMsg}</span>}
+          <span className="subtle">From app.monid.ai → API keys. Bazaraki blocks the server's own browser, so it is read through Monid (~$0.10/day).</span>
+        </div>
         <label className="switch" style={{ marginBottom: 12 }}>
           <span>Monthly limit (USD) <div className="subtle">When reached, only free sources keep searching. Empty = no limit.</div></span>
           <input className="field" style={{ width: 90 }} type="number" inputMode="decimal" step="1" min="0"

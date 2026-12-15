@@ -52,12 +52,12 @@ fi
 
 echo "==> Settings"
 if [ ! -f "$ENV_FILE" ]; then
-  PASSWORD=$(ask_secret 'Choose a password for the app: ')
-  echo "Monid reads Bazaraki for this server (Bazaraki blocks data-centre browsers): about \$0.10 a day,"
-  echo "capped by the monthly limit in the app. Without it there are no Bazaraki ads."
-  MONID=$(ask_secret 'Monid API key (from app.monid.ai/access/api-keys): ')
-  # Telegram and Facebook accounts are connected later, in the app (Sources -> Accounts).
+  # No questions: the app password is generated and shown at the end; Monid and the Telegram/Facebook
+  # accounts are entered in the app (Sources).
+  PASSWORD="${AUTOCY_PASSWORD:-$(openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c 12)}"
+  MONID=""
   TG_ID="" TG_HASH=""
+  NEW_PASSWORD=1
   install -m 640 -o root -g autocy /dev/null "$ENV_FILE"
   cat > "$ENV_FILE" <<EOF
 AUTOCY_DATA=$DATA
@@ -155,5 +155,7 @@ echo "AutoCY is running at:  https://$HOST"
 echo "Firewall: SSH port(s) ${SSH_PORTS:-22}, plus 80 and 443 are open"
 echo "Open it on your phone and use 'Add to Home Screen'."
 echo
-echo "Next: in the app, open Sources -> Accounts to connect Telegram and Facebook (spare accounts),"
+[ -n "${NEW_PASSWORD:-}" ] && echo "App password:  $PASSWORD   (write it down)"
+echo
+echo "Next, in the app under Sources: add the Monid key, connect Telegram and Facebook (spare accounts),"
 echo "then tap 'Search all sources now'."
