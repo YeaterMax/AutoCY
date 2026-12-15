@@ -125,7 +125,7 @@ async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None,
               force_sweep: bool = False) -> dict[str, Any]:
     if _lock.locked():
         return {"status": "already running"}
-    async with _lock:
+    async with _lock, browser.session():
         run_id = db.start_run(trigger)
         monid = Monid(run_budget(db))
         ctx = Context(db=db, monid=monid)
@@ -174,7 +174,6 @@ async def run(db: DB, trigger: str = "manual", sources: list[str] | None = None,
             summary["purged"] = db.purge()
             summary["sources_disabled"] = db.prune_channels()
         finally:
-            await browser.close()
             await monid.close()
             summary["notes"] = ctx.notes[-30:]
             summary["cost_usd"] = round(monid.spent, 4)

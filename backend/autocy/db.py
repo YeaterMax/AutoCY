@@ -178,6 +178,24 @@ class DB:
         return self.execute("UPDATE listings SET status = 'removed' WHERE source = ? AND last_seen < ? "
                             "AND status IN ('active', 'pending')", [source, before]).rowcount
 
+    def mark_gone(self, source: str, seen_ids: list[str], since: int, before: int, make: Optional[str] = None) -> int:
+        """After a live search read every result posted since `since`: cached ones that weren't there are gone.
+
+        Only listings stored before the search started (`before`) count, and nothing is marked if it would be more
+        than a fifth of what the search saw (a sign the search went wrong).
+        """
+        where = "source = ? AND status IN ('active', 'pending') AND posted_at >= ? AND first_seen < ?"
+        params: list[Any] = [source, since, before]
+        if make:
+            where += " AND make = ?"
+            params.append(make)
+        gone = [r["id"] for r in self.query(f"SELECT id, source_id FROM listings WHERE {where}", params)
+                if r["source_id"] not in set(seen_ids)]
+        if not gone or len(gone) > max(2, len(seen_ids) // 5):
+            return 0
+        return self.execute(f"UPDATE listings SET status = 'removed' WHERE id IN ({', '.join('?' * len(gone))})",
+                            gone).rowcount
+
     def expire_social(self, max_age_days: int) -> int:
         """Social posts can't be re-checked cheaply; after a while assume the car is gone."""
         cutoff = int(time.time()) - max_age_days * 86400
@@ -196,9 +214,13 @@ class DB:
     def search(self, f: dict[str, Any]) -> dict[str, Any]:
         where, params = ["1 = 1"], []
         include_unknown = bool(f.get("include_unknown", True))
-        statuses = f.get("status") or ["active", "pending"]
-        where.append(f"status IN ({', '.join('?' * len(statuses))})")
-        params += statuses
+        statuses = f.get("status")
+        if statuses:
+            where.append(f"status IN ({', '.join('?' * len(statuses))})")
+            params += statuses
+        else:  # current listings, plus ones that sold in the last two weeks (shown with a sold tag)
+            where.append("(status IN ('active', 'pending') OR (status = 'sold' AND last_seen > ?))")
+            params.append(int(time.time()) - 14 * 86400)
         for key in MULTI_FILTERS:
             values = [v for v in (f.get(key) or []) if v]
             if values:
@@ -321,5 +343,5 @@ class DB:
                      [int(time.time()), status, json.dumps(summary), cost, run_id])
 
     def runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        rows = self.query("SELECT * FROM runs ORDER BY id DESC LIMIT ?", [limit])
+        rows = self.query("SELECT * FROM runs WHERE trigger != 'live' ORDER BY id DESC LIMIT ?", [limit])
         return [{**dict(r), "summary": json.loads(r["summary"])} for r in rows]

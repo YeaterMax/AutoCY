@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 from typing import Optional
+from urllib.parse import urlencode
 
 from .. import parse
 from ..models import Listing
@@ -112,6 +113,48 @@ async def scrape(ctx: Context, max_pages: int, use_browser: bool) -> list[Listin
             break
         use_browser = use_browser and browser.last_ok
     return out
+
+
+# Bazaraki's path slugs where they differ from the make's name; district slugs as Bazaraki links them.
+MAKE_SLUGS = {"Mercedes-Benz": "mercedes"}
+DISTRICT_SLUGS = {"Nicosia": "lefkosia-district-nicosia", "Limassol": "lemesos-district-limassol",
+                  "Larnaca": "larnaka-district-larnaca", "Paphos": "pafos-district-paphos",
+                  "Famagusta": "ammochostos-district"}
+
+
+def make_slug(make: str) -> str:
+    return MAKE_SLUGS.get(make) or re.sub(r"[^a-z0-9]+", "-", make.lower()).strip("-")
+
+
+def search_url(make: Optional[str] = None, district: Optional[str] = None, price_min: Optional[int] = None,
+               price_max: Optional[int] = None, q: str = "", page: int = 1) -> str:
+    """A filtered results page. One path filter at a time (make, else district); the rest is filtered locally."""
+    url = LIST_URL
+    if make:
+        url += make_slug(make) + "/"
+    elif district in DISTRICT_SLUGS:
+        url += DISTRICT_SLUGS[district] + "/"
+    params = [(k, v) for k, v in (("q", q.strip()), ("price_min", price_min), ("price_max", price_max),
+                                  ("page", page if page > 1 else None)) if v]
+    return url + ("?" + urlencode(params) if params else "")
+
+
+async def search(ctx: Context, use_browser: bool, pages: int = 2, **filters) -> tuple[list[Listing], bool]:
+    """Fetch the newest `pages` result pages for these filters. Returns (listings, every page read)."""
+    out: list[Listing] = []
+    for page in range(1, pages + 1):
+        html = await _fetch(ctx, search_url(page=page, **filters), use_browser)
+        use_browser = use_browser and browser.last_ok
+        listings = parse_page(html)
+        if not listings:
+            # An unknown make slug shows no adverts: search the make's name as text instead.
+            if page == 1 and filters.get("make") and not filters.get("q"):
+                return await search(ctx, use_browser, pages, **{**filters, "make": None, "q": filters["make"]})
+            return out, page > 1 and total_count(html) is not None
+        out += listings
+        if len(listings) < PAGE_SIZE:
+            break
+    return out, True
 
 
 def page_url(page: int) -> str:

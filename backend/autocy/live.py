@@ -1,0 +1,159 @@
+"""Live search: when you search, ask Bazaraki, Marketplace and Telegram for those filters right now.
+
+Results are stored like any other listing, so the app shows stored results at once and live ones as each
+platform answers. A search for the same filters within a few minutes reuses the previous answer.
+"""
+
+import asyncio
+import json
+import logging
+import secrets
+import time
+from typing import Any, Optional
+
+from . import scrape
+from .config import config
+from .db import DB
+from .monid import Monid
+from .sources import bazaraki, browser, fb_marketplace, telegram
+from .sources.base import Context
+
+log = logging.getLogger("autocy")
+
+CACHE_SECONDS = 600
+SOURCE_TIMEOUT = 120
+LIVE_SOURCES = ("bazaraki", "fb_marketplace", "telegram")
+
+JOBS: dict[str, dict[str, Any]] = {}
+_recent: dict[str, tuple[float, str]] = {}
+
+
+def _int(v: Any) -> Optional[int]:
+    try:
+        return int(float(v)) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _key(f: dict[str, Any]) -> str:
+    keep = {k: f.get(k) for k in ("make", "model", "district", "price_min", "price_max", "q")}
+    return json.dumps(keep, sort_keys=True, default=str)
+
+
+def plan(f: dict[str, Any], sources_off: list[str]) -> dict[str, dict[str, Any]]:
+    """Which platforms to ask, and what to ask each of them, for these filters."""
+    makes = list(f.get("make") or [])[:3]
+    models = list(f.get("model") or [])
+    q = (f.get("q") or "").strip()
+    districts = list(f.get("district") or [])
+    price = (_int(f.get("price_min")), _int(f.get("price_max")))
+    wanted = set(f.get("source") or LIVE_SOURCES)
+    out: dict[str, dict[str, Any]] = {}
+    if "bazaraki" in wanted:
+        district = districts[0] if len(districts) == 1 and not makes else None
+        out["bazaraki"] = {"searches": [{"make": m, "district": None, "price_min": price[0], "price_max": price[1],
+                                         "q": q} for m in makes]
+                           or [{"make": None, "district": district, "price_min": price[0], "price_max": price[1],
+                                "q": q}],
+                           "pages": 2 if len(makes) <= 1 else 1}
+    if "fb_marketplace" in wanted:
+        model = models[0] if len(makes) == 1 and len(models) == 1 else ""
+        queries = [f"{m} {model}".strip() for m in makes] or [q]
+        if makes and q:
+            queries = [f"{x} {q}" for x in queries]
+        out["fb_marketplace"] = {"queries": queries, "band": price, "pages": max(2, 4 // len(queries))}
+    terms = telegram.search_terms(makes, q)
+    if "telegram" in wanted and terms:
+        out["telegram"] = {"terms": terms}
+    return {k: v for k, v in out.items() if k not in sources_off}
+
+
+async def _bazaraki(ctx: Context, p: dict[str, Any], started: int) -> list:
+    out = []
+    for s in p["searches"]:
+        listings, complete = await bazaraki.search(ctx, config.bazaraki_browser, p["pages"], **s)
+        out += listings
+        # The newest results were all read: cached ads from the same window that are missing were sold/deleted.
+        unfiltered = not (s["q"] or s["price_min"] or s["price_max"] or s["district"])
+        oldest = listings[-1].posted_at if listings else None
+        if complete and unfiltered and oldest:
+            gone = ctx.db.mark_gone("bazaraki", [l.source_id for l in listings], oldest, started, s["make"])
+            if gone:
+                ctx.note(f"bazaraki: {gone} cached ads no longer listed")
+    return out
+
+
+async def _marketplace(ctx: Context, p: dict[str, Any]) -> list:
+    out = []
+    for query in p["queries"]:
+        listings, _ = await fb_marketplace.scrape(
+            ctx, config.marketplace_center, config.marketplace_radius_km, p["pages"], sweep=True,
+            concurrency=config.concurrency, use_browser=config.marketplace_browser, query=query, band=p["band"])
+        out += listings
+    return out
+
+
+async def _run(db: DB, job_id: str, f: dict[str, Any]) -> None:
+    job = JOBS[job_id]
+    started = int(time.time())
+    monid = Monid(scrape.run_budget(db))
+    ctx = Context(db=db, monid=monid)
+
+    async def one(name: str, p: dict[str, Any]) -> None:
+        state = job["sources"][name]
+        try:
+            if name == "bazaraki":
+                coro = _bazaraki(ctx, p, started)
+            elif name == "fb_marketplace":
+                coro = _marketplace(ctx, p)
+            else:
+                coro = telegram.search(ctx, p["terms"])
+            listings = await asyncio.wait_for(coro, SOURCE_TIMEOUT)
+            state.update(found=0, new=0, sold=0)
+            for l in {l.source_id: l for l in listings}.values():
+                result = db.upsert(l)
+                state["found"] += 1
+                state["new"] += result == "new"
+                state["sold"] += l.status == "sold"
+            state["state"] = "done"
+        except asyncio.TimeoutError:
+            state.update(state="error", error="took too long")
+        except Exception as e:
+            log.exception("live %s failed", name)
+            state.update(state="error", error=str(e)[:200])
+
+    try:
+        async with browser.session():
+            await asyncio.gather(*[one(name, p) for name, p in job["plan"].items()])
+    finally:
+        await monid.close()
+        job.update(done=True, cost_usd=round(monid.spent, 4), notes=ctx.notes[-10:])
+        if monid.spent:
+            run_id = db.start_run("live")
+            db.finish_run(run_id, "ok", {"sources": job["sources"], "filters": f}, monid.spent)
+
+
+def start(db: DB, f: dict[str, Any]) -> str:
+    """Start a live search for these filters (or reuse a recent one) and return its id."""
+    now = time.time()
+    for jid in [j for j, job in JOBS.items() if now - job["started"] > 3600]:
+        JOBS.pop(jid, None)
+    key = _key(f)
+    hit = _recent.get(key)
+    if hit and now - hit[0] < CACHE_SECONDS and hit[1] in JOBS:
+        return hit[1]
+    job_id = secrets.token_hex(6)
+    p = plan(f, scrape.settings(db)["sources_off"])
+    JOBS[job_id] = {"started": now, "done": not p, "plan": p,
+                    "sources": {name: {"state": "running"} for name in p}}
+    _recent[key] = (now, job_id)
+    if p:
+        asyncio.get_running_loop().create_task(_run(db, job_id, f))
+    return job_id
+
+
+def status(job_id: str) -> Optional[dict[str, Any]]:
+    job = JOBS.get(job_id)
+    if job is None:
+        return None
+    return {"id": job_id, "done": job["done"], "sources": job["sources"], "cost_usd": job.get("cost_usd", 0)}

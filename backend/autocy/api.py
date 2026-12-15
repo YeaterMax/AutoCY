@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import discovery, scrape
+from . import discovery, live, scrape
 from .config import config
 from .db import DB
 from .monid import Monid
@@ -95,8 +95,7 @@ def _multi(v: Optional[str]) -> list[str]:
     return [x for x in (v or "").split(",") if x]
 
 
-@app.get("/api/listings")
-def listings(request: Request, _: None = Depends(auth)):
+def _filters(request: Request) -> dict[str, Any]:
     p = request.query_params
     f: dict[str, Any] = {k: _multi(p.get(k)) for k in
                          ["make", "model", "fuel", "gearbox", "body", "color", "drivetrain", "district", "source"]}
@@ -106,7 +105,26 @@ def listings(request: Request, _: None = Depends(auth)):
                 f[f"{k}_{b}"] = float(p[f"{k}_{b}"])
     f.update(q=p.get("q"), sort=p.get("sort"), limit=p.get("limit"), offset=p.get("offset"),
              include_unknown=p.get("include_unknown", "1") == "1")
-    return db.search(f)
+    return f
+
+
+@app.get("/api/listings")
+def listings(request: Request, _: None = Depends(auth)):
+    return db.search(_filters(request))
+
+
+@app.post("/api/live")
+async def live_start(request: Request, _: None = Depends(auth)):
+    """Ask the platforms for these filters now; poll /api/live/{id} and reload listings as sources finish."""
+    return live.status(live.start(db, _filters(request)))
+
+
+@app.get("/api/live/{job_id}")
+def live_status(job_id: str, _: None = Depends(auth)):
+    st = live.status(job_id)
+    if st is None:
+        raise HTTPException(404)
+    return st
 
 
 @app.get("/api/listings/{listing_id}")

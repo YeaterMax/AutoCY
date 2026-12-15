@@ -5,6 +5,7 @@ account (python -m autocy telegram-login) groups are read too, and Telegram's ow
 is used to discover new car channels and groups.
 """
 
+import asyncio
 import logging
 import re
 import time
@@ -55,6 +56,7 @@ def message_to_listing(handle: str, msg_id: int, text: str, posted_at: Optional[
         images=images,
         channel=handle,
         posted_at=posted_at,
+        status="sold" if parse.is_sold(text) else "active",
     )
     l = parse.enrich(l)
     # A sale post needs at least a car and either a price or a year to be useful.
@@ -146,13 +148,51 @@ def _client():
     return TelegramClient(str(config.telegram_session), config.telegram_api_id, config.telegram_api_hash)
 
 
+_shared = None
+_shared_lock = asyncio.Lock()
+
+
+async def shared_client():
+    """One connected client for scheduled runs and live searches (the session file allows one user)."""
+    global _shared
+    async with _shared_lock:
+        if _shared is None:
+            c = _client()
+            await c.connect()
+            if not await c.is_user_authorized():
+                await c.disconnect()
+                raise RuntimeError("Telegram account is not logged in (run: autocy telegram-login)")
+            _shared = c
+        elif not _shared.is_connected():
+            await _shared.connect()
+    return _shared
+
+
 def account_ready() -> bool:
     return bool(config.telegram_api_id and config.telegram_api_hash and config.telegram_session.exists())
 
 
+async def _photo(client, handle: str, msg) -> list[str]:
+    """Download a message's photo once and return its local URL."""
+    if msg is None:
+        return []
+    media_dir = config.data_dir / "media" / "telegram" / handle
+    media_dir.mkdir(parents=True, exist_ok=True)
+    path = media_dir / f"{msg.id}.jpg"
+    if not path.exists():
+        try:
+            await client.download_media(msg, file=str(path), thumb=-1)
+        except Exception as e:
+            log.info("telegram: photo %s/%s failed: %s", handle, msg.id, e)
+    return [f"/media/telegram/{handle}/{msg.id}.jpg"] if path.exists() else []
+
+
+def _sender(msg) -> Optional[str]:
+    return "@" + msg.sender.username if msg.sender and getattr(msg.sender, "username", None) else None
+
+
 async def _account_channel(client, ctx: Context, ch: dict) -> list[Listing]:
     handle, cursor = ch["handle"], int(ch["cursor"] or 0)
-    media_dir = config.data_dir / "media" / "telegram" / handle
     out, newest = [], cursor
     albums: dict[int, list] = {}
     msgs = []
@@ -169,21 +209,9 @@ async def _account_channel(client, ctx: Context, ch: dict) -> list[Listing]:
         if not text:
             continue
         photo_msg = msg if msg.photo else next((m for m in albums.get(msg.grouped_id or -1, []) if m.photo), None)
-        images = []
-        if photo_msg is not None:
-            media_dir.mkdir(parents=True, exist_ok=True)
-            path = media_dir / f"{photo_msg.id}.jpg"
-            if not path.exists():
-                try:
-                    await client.download_media(photo_msg, file=str(path), thumb=-1)
-                except Exception as e:
-                    log.info("telegram: photo %s/%s failed: %s", handle, photo_msg.id, e)
-            if path.exists():
-                images.append(f"/media/telegram/{handle}/{photo_msg.id}.jpg")
-        l = message_to_listing(handle, msg.id, text, int(msg.date.timestamp()), images)
+        l = message_to_listing(handle, msg.id, text, int(msg.date.timestamp()), await _photo(client, handle, photo_msg))
         if l:
-            if msg.sender and getattr(msg.sender, "username", None):
-                l.seller = "@" + msg.sender.username
+            l.seller = _sender(msg)
             out.append(l)
     ctx.db.update_channel("telegram", handle, cursor=str(newest), last_checked=int(time.time()),
                           hits=ch["hits"] + len(out), checks=ch["checks"] + 1)
@@ -195,17 +223,17 @@ async def discover_with_account(ctx: Context) -> int:
     from telethon.tl.types import Channel
 
     added = 0
-    async with _client() as client:
-        for term in SEARCH_TERMS:
-            try:
-                res = await client(functions.contacts.SearchRequest(q=term, limit=50))
-            except Exception as e:
-                ctx.note(f"telegram search {term!r} failed: {e}")
-                continue
-            for chat in res.chats:
-                if isinstance(chat, Channel) and chat.username and looks_relevant(chat.title, chat.username):
-                    kind = "group" if chat.megagroup else "channel"
-                    added += ctx.db.add_channel("telegram", chat.username, chat.title, kind)
+    client = await shared_client()
+    for term in SEARCH_TERMS:
+        try:
+            res = await client(functions.contacts.SearchRequest(q=term, limit=50))
+        except Exception as e:
+            ctx.note(f"telegram search {term!r} failed: {e}")
+            continue
+        for chat in res.chats:
+            if isinstance(chat, Channel) and chat.username and looks_relevant(chat.title, chat.username):
+                kind = "group" if chat.megagroup else "channel"
+                added += ctx.db.add_channel("telegram", chat.username, chat.title, kind)
     return added
 
 
@@ -218,13 +246,13 @@ async def scrape(ctx: Context) -> list[Listing]:
         return []
     out: list[Listing] = []
     if account_ready():
-        async with _client() as client:
-            for ch in channels:
-                try:
-                    out += await _account_channel(client, ctx, ch)
-                except Exception as e:
-                    ctx.note(f"telegram: @{ch['handle']} failed: {e}")
-                    ctx.db.update_channel("telegram", ch["handle"], last_checked=int(time.time()))
+        client = await shared_client()
+        for ch in channels:
+            try:
+                out += await _account_channel(client, ctx, ch)
+            except Exception as e:
+                ctx.note(f"telegram: @{ch['handle']} failed: {e}")
+                ctx.db.update_channel("telegram", ch["handle"], last_checked=int(time.time()))
         return out
     async with httpx.AsyncClient(timeout=30, follow_redirects=True, verify=config.ca_bundle or True,
                                  headers={"User-Agent": "Mozilla/5.0"}) as http:
@@ -235,4 +263,67 @@ async def scrape(ctx: Context) -> list[Listing]:
                 out += await _preview_channel(http, ctx, ch)
             except httpx.HTTPError as e:
                 ctx.note(f"telegram: @{ch['handle']} failed: {e}")
+    return out
+
+
+# --- live search -------------------------------------------------------------
+
+def search_terms(make: list[str], q: str = "") -> list[str]:
+    """Words to search Telegram for: each chosen make plus its Cyrillic/Greek spelling, or the free text."""
+    from .. import vocab
+
+    terms = []
+    for m in make[:3]:
+        terms.append(m)
+        terms += [a for a in vocab.MAKES.get(m, []) if not a.isascii()][:1]
+    if not terms and q.strip():
+        terms.append(q.strip())
+    return terms
+
+
+async def _search_account(client, handle: str, term: str, limit: int) -> list[Listing]:
+    out = []
+    async for msg in client.iter_messages(handle, search=term, limit=limit):
+        text = msg.message or ""
+        l = message_to_listing(handle, msg.id, text, int(msg.date.timestamp()),
+                               await _photo(client, handle, msg if msg.photo else None)) if text else None
+        if l:
+            l.seller = _sender(msg)
+            out.append(l)
+    return out
+
+
+async def _search_preview(http: httpx.AsyncClient, handle: str, term: str) -> list[Listing]:
+    r = await http.get(PREVIEW.format(handle=handle), params={"q": term})
+    if r.status_code != 200:
+        return []
+    return [l for p in parse_preview(r.text, handle)
+            if (l := message_to_listing(handle, p["id"], p["text"], p["posted"], p["images"]))]
+
+
+async def search(ctx: Context, terms: list[str], limit: int = 30, concurrency: int = 4) -> list[Listing]:
+    """Search every enabled channel/group for `terms` right now (free). Groups need the account."""
+    channels = ctx.db.channels("telegram")
+    if not terms or not channels:
+        return []
+    sem = asyncio.Semaphore(concurrency)
+    out: list[Listing] = []
+    use_account = account_ready()
+
+    async def one(do, handle: str, term: str) -> None:
+        async with sem:
+            try:
+                out.extend(await do(handle, term))
+            except Exception as e:  # FloodWait, private chat, renamed channel...
+                log.info("telegram search @%s %r: %s", handle, term, e)
+
+    if use_account:
+        client = await shared_client()
+        await asyncio.gather(*[one(lambda h, t: _search_account(client, h, t, limit), ch["handle"], term)
+                               for ch in channels for term in terms])
+        return out
+    async with httpx.AsyncClient(timeout=30, follow_redirects=True, verify=config.ca_bundle or True,
+                                 headers={"User-Agent": "Mozilla/5.0"}) as http:
+        await asyncio.gather(*[one(lambda h, t: _search_preview(http, h, t), ch["handle"], term)
+                               for ch in channels if ch["kind"] != "group" for term in terms])
     return out

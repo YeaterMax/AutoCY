@@ -172,6 +172,15 @@ def is_north(text: str) -> bool:
     return bool(_TURKISH.search(text)) or _contains(text.lower(), vocab.NORTH)
 
 
+_SOLD = re.compile(r"(?<!\w)(sold|продан[оа]?|πουλήθηκε|πουληθηκε|πωλήθηκε|πωληθηκε)(?!\w)(?!\s+(?:as|by|with|for|in|to)\b)",
+                   re.I)
+
+
+def is_sold(text: str) -> bool:
+    """A post edited to say the car is sold ("SOLD", "продано", "πουλήθηκε")."""
+    return bool(_SOLD.search(text))
+
+
 def is_car_for_sale(text: str) -> bool:
     t = text.lower()
     if _contains(t, vocab.NOT_FOR_SALE) or _contains(t, vocab.PARTS) or _TYRE.search(t):

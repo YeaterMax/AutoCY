@@ -243,3 +243,9 @@ img { display: block; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .skeleton { background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.2s infinite; border-radius: var(--radius); height: 290px; }
 @keyframes shimmer { to { background-position: -200% 0; } }
+
+.live { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -4px 0 12px; font-size: 13px; color: var(--muted); }
+.live .live-src { padding: 2px 8px; border-radius: 999px; background: var(--surface-2); }
+.live .live-src.done { color: var(--text); }
+.live .live-src.error { color: var(--muted); text-decoration: line-through; }
+.spinner.small { width: 12px; height: 12px; }

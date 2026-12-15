@@ -100,6 +100,9 @@ export type Status = {
 
 export type Settings = { monthly_budget: number | null; sources_off: string[] };
 
+export type LiveSource = { state: "running" | "done" | "error"; found?: number; new?: number; sold?: number; error?: string };
+export type LiveJob = { id: string; done: boolean; sources: Record<string, LiveSource>; cost_usd: number };
+
 export class AuthError extends Error {}
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -135,6 +138,8 @@ export const api = {
   listings: (f: Filters, offset = 0) =>
     req<{ total: number; items: Listing[] }>(`/api/listings?${filtersToQuery(f, offset)}`),
   listing: (id: number) => req<Listing>(`/api/listings/${id}`),
+  live: (f: Filters) => req<LiveJob>(`/api/live?${filtersToQuery(f)}`, { method: "POST" }),
+  liveStatus: (id: string) => req<LiveJob>(`/api/live/${id}`),
   save: (id: number, saved: boolean) =>
     req(`/api/listings/${id}/save`, { method: "POST", body: JSON.stringify({ saved }) }),
   saved: () => req<{ items: Listing[] }>("/api/saved"),

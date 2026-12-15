@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from typing import Callable, Optional
 
 from ..config import config
@@ -10,6 +11,7 @@ log = logging.getLogger("autocy")
 
 _pw = None
 _ctx = None
+_users = 0
 last_ok = True
 
 
@@ -52,6 +54,19 @@ async def fetch(url: str, ready: Callable[[str], bool], timeout_s: int = 45) -> 
             await page.close()
     last_ok = False
     return None
+
+
+@asynccontextmanager
+async def session():
+    """Keep the browser open while a scrape run or a live search uses it; close it when the last one ends."""
+    global _users
+    _users += 1
+    try:
+        yield
+    finally:
+        _users -= 1
+        if _users == 0:
+            await close()
 
 
 async def close() -> None:

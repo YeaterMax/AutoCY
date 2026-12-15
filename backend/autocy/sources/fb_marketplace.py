@@ -4,6 +4,7 @@ import asyncio
 import re
 import time
 from typing import Optional
+from urllib.parse import quote
 
 from .. import parse, vocab
 from ..models import Listing
@@ -120,8 +121,10 @@ def split(band: Band, min_width: int = 1000) -> list[Band]:
     return [(lo or None, mid), (mid, hi)]
 
 
-def feed_url(center: str, radius: int, band: Band) -> str:
+def feed_url(center: str, radius: int, band: Band, query: str = "") -> str:
     url = FEED_URL.format(center=center, radius=radius)
+    if query.strip():
+        url += "&query=" + quote(query.strip())
     if band[0] is not None:
         url += f"&minPrice={band[0]}"
     if band[1] is not None:
@@ -166,7 +169,8 @@ async def _fetch_band(ctx: Context, url: str, state: dict) -> tuple[list[Listing
 
 
 async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: bool = False,
-                 concurrency: int = 5, use_browser: bool = False) -> tuple[list[Listing], bool]:
+                 concurrency: int = 5, use_browser: bool = False, query: str = "",
+                 band: Band = (None, None)) -> tuple[list[Listing], bool]:
     """Read the island-wide vehicles feed, newest first. Returns (listings, complete).
 
     A logged-out page shows only ~24 listings, so a full page means there may be more: the price range is then
@@ -174,13 +178,13 @@ async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: 
     the page is entirely newer than the previous visit; a sweep splits every full page to list everything.
     """
     out: list[Listing] = []
-    queue: list[Band] = [(None, None)]
+    queue: list[Band] = [band]
     pages, errors = 0, 0
     state = {"browser": use_browser}
     while queue and pages < max_pages:
         n = min(3 if state["browser"] else concurrency, max_pages - pages)  # browser tabs are heavy on RAM
         batch, queue = queue[:n], queue[n:]
-        results = await asyncio.gather(*[_fetch_band(ctx, feed_url(center, radius, b), state) for b in batch],
+        results = await asyncio.gather(*[_fetch_band(ctx, feed_url(center, radius, b, query), state) for b in batch],
                                        return_exceptions=True)
         for band, res in zip(batch, results):
             if isinstance(res, BaseException):
@@ -196,7 +200,7 @@ async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: 
             if not times:
                 errors += 1
             out += listings
-            key = f"fbm_seen:{center}:{radius}:{band[0]}-{band[1]}"
+            key = f"fbm_seen:{center}:{radius}:{query + ':' if query else ''}{band[0]}-{band[1]}"
             since = ctx.db.get(key) or time.time() - FIRST_WINDOW
             ctx.db.set(key, int(time.time()))
             full = len(times) >= 20

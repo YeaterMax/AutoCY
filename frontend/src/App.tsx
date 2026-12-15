@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, AuthError, emptyFilters, type Facets, type Filters, type Listing } from "./api";
+import { api, AuthError, emptyFilters, type Facets, type Filters, type Listing, type LiveJob } from "./api";
 import { activeFilterCount, FilterSheet } from "./components/FilterSheet";
 import { DetailSheet } from "./components/DetailSheet";
 import { ListingCard } from "./components/ListingCard";
 import { StatusPage } from "./components/StatusPage";
+import { sourceName } from "./format";
 import { CarIcon, FilterIcon, HeartIcon, PulseIcon, SearchIcon } from "./icons";
 
 type Tab = "search" | "saved" | "status";
@@ -36,6 +37,22 @@ function Login({ onDone }: { onDone: () => void }) {
   );
 }
 
+function LiveStrip({ job }: { job: LiveJob | null }) {
+  if (!job || !Object.keys(job.sources).length) return null;
+  return (
+    <div className="live">
+      {!job.done && <span className="spinner small" />}
+      <span>{job.done ? "Checked live:" : "Checking live:"}</span>
+      {Object.entries(job.sources).map(([name, s]) => (
+        <span key={name} className={`live-src ${s.state}`} title={s.error}>
+          {sourceName(name)}{" "}
+          {s.state === "running" ? "…" : s.state === "error" ? "✕" : s.new ? `+${s.new}` : "✓"}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function ListingGrid({ items, loading, onOpen, onSave }: {
   items: Listing[]; loading: boolean; onOpen: (id: number) => void; onSave: (l: Listing, saved: boolean) => void;
 }) {
@@ -62,6 +79,10 @@ export default function App() {
   const [showFilters, setShowFilters] = useState(false);
   const [openId, setOpenId] = useState<number | null>(null);
   const reqId = useRef(0);
+  const [liveJob, setLiveJob] = useState<LiveJob | null>(null);
+  const liveId = useRef(0);
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
 
   const guard = useCallback((e: unknown) => {
     if (e instanceof AuthError) setAuthed(false);
@@ -86,6 +107,23 @@ export default function App() {
     try { localStorage.setItem(FILTERS_KEY, JSON.stringify(filters)); } catch { /* private mode */ }
     search(filters);
   }, [filters, authed, search]);
+
+  // Ask the platforms for these filters right now; reload the list each time a platform answers.
+  useEffect(() => {
+    if (!authed) return;
+    const id = ++liveId.current;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = (job: LiveJob, finished: number) => {
+      if (id !== liveId.current) return;
+      setLiveJob(job);
+      const nowFinished = Object.values(job.sources).filter((s) => s.state !== "running").length;
+      if (nowFinished > finished) search(filtersRef.current);
+      if (!job.done) timer = setTimeout(() => api.liveStatus(job.id).then((j) => poll(j, nowFinished)).catch(guard), 1500);
+    };
+    timer = setTimeout(() => api.live(filters).then((j) => poll(j, 0)).catch(guard), 700);
+    return () => clearTimeout(timer);
+  }, [filters.make, filters.model, filters.district, filters.source, filters.price_min, filters.price_max,
+      filters.q, authed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (authed) api.facets().then(setFacets).catch(guard); }, [authed, guard]);
   useEffect(() => { if (authed && tab === "saved") api.saved().then((r) => setSaved(r.items)).catch(guard); }, [authed, tab, guard]);
@@ -145,8 +183,9 @@ export default function App() {
               <option value="year_desc">Newest year</option>
             </select>
           </div>
+          <LiveStrip job={liveJob} />
           <ListingGrid items={items} loading={loading} onOpen={setOpenId} onSave={onSave} />
-          {!loading && items.length === 0 && (
+          {!loading && items.length === 0 && !(liveJob && !liveJob.done) && (
             <div className="empty">
               <CarIcon size={36} />
               <h3>No cars match</h3>
