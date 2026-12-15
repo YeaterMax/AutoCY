@@ -17,7 +17,7 @@ FEED_URL = ("https://www.facebook.com/marketplace/{center}/vehicles"
             "?sortBy=creation_time_descend&exact=false&radius={radius}")
 # With search words, Marketplace's search page (the vehicles feed ignores its query parameter).
 SEARCH_URL = ("https://www.facebook.com/marketplace/{center}/search/"
-              "?query={query}&sortBy=creation_time_descend&exact=false&radius={radius}")
+              "?query={query}&sortBy=creation_time_descend&exact=true&radius={radius}")
 ITEM_URL = "https://www.facebook.com/marketplace/item/{id}/"
 # Search results aren't limited to vehicles: titles that name a part (wheels, a 19" rim, an engine...).
 _PART_TITLE = re.compile(r"\b(wheels?|rims?|alloys|tyres?|tires|engine|mixani|gearbox|headlights?|bumper|seats|"
@@ -188,6 +188,14 @@ async def _fetch_band(ctx: Context, url: str, state: dict) -> tuple[list[Listing
     return listings, times, share, used
 
 
+def _match_share(listings: list[Listing], query: str) -> float:
+    words = [w for w in query.lower().split() if len(w) > 1]
+    if not listings or not words:
+        return 1.0
+    hits = sum(all(w in f"{l.title} {l.make or ''} {l.model or ''}".lower() for w in words) for l in listings)
+    return hits / len(listings)
+
+
 async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: bool = False,
                  concurrency: int = 5, use_browser: bool = False, query: str = "",
                  band: Band = (None, None), use_account: bool = True) -> tuple[list[Listing], bool]:
@@ -228,6 +236,9 @@ async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: 
             since = ctx.db.get(key) or time.time() - FIRST_WINDOW
             ctx.db.set(key, int(time.time()))
             full = len(times) >= 20
+            # Search results drift into other cars once the matches run out: only split slices that still match.
+            if full and query and _match_share(listings, query) < 0.5:
+                full = False
             if full and (sweep or min(times) > since):
                 queue += split(band, min_width=200 if sweep else 1000)
     if queue:

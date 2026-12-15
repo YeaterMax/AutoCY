@@ -210,3 +210,13 @@ async def test_bazaraki_reads_many_pages_of_a_make_in_parallel(tmp_path, monkeyp
     listings, _ = await bazaraki.search(ctx, False, 5, 3, make="BMW")
     assert len(asked) == 5 and "page=5" in " ".join(asked)
     assert len(listings) >= 60
+
+
+def test_marketplace_search_only_follows_slices_that_match():
+    from autocy.models import Listing
+    from autocy.sources.fb_marketplace import _match_share
+
+    bmw = [Listing(source="fb_marketplace", source_id=str(i), url="u", title="BMW 320d 2015") for i in range(3)]
+    other = [Listing(source="fb_marketplace", source_id=str(i), url="u", title="Toyota Yaris") for i in range(7)]
+    assert _match_share(bmw + other, "BMW") == 0.3 and _match_share(bmw, "bmw") == 1.0
+    assert "exact=true" in live.fb_marketplace.feed_url("limassol", 200, (None, None), "BMW")
