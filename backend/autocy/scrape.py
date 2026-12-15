@@ -63,7 +63,7 @@ def sweep_due(db: DB, source: str) -> bool:
     now = time.time()
     days = config.sweep_days
     if source == "fb_marketplace" and not db.get("browser_ok:fb_marketplace", True):
-        days = max(days, config.paid_sweep_days)  # each sweep costs ~$1-3 through Monid
+        return False  # a full sweep through Monid costs ~$2-4: searches read each make fully instead
     # A failed sweep is retried after a day rather than on every run.
     return now - last > days * 86400 and now - tried > 86400
 

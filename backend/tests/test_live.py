@@ -53,7 +53,7 @@ def test_recently_sold_listings_show_with_their_tag(tmp_path):
 async def test_live_search_stores_results_and_reuses_recent_answers(tmp_path, monkeypatch):
     db = DB(tmp_path / "t.db")
 
-    async def fake_bazaraki(ctx, use_browser, pages, **f):
+    async def fake_bazaraki(ctx, use_browser, pages, *a, **f):
         return [Listing(source="bazaraki", source_id="9", url="u", title="BMW 320d", make="BMW", price=12000)], True
 
     async def fake_marketplace(ctx, *a, **kw):
@@ -160,3 +160,51 @@ async def test_monid_without_a_key_says_so(monkeypatch, tmp_path):
     with pytest.raises(monid.MonidError, match="no Monid key"):
         await m.run("x", "/y")
     await m.close()
+
+
+def test_marketplace_reads_a_make_fully_once_a_week(tmp_path, monkeypatch):
+    import asyncio
+    from autocy.db import DB
+    from autocy.sources.base import Context
+
+    calls = []
+
+    async def fake_scrape(ctx, center, radius, pages, sweep=False, **kw):
+        calls.append((pages, sweep, kw["use_account"]))
+        return [], True
+
+    monkeypatch.setattr(live.fb_marketplace, "scrape", fake_scrape)
+    monkeypatch.setattr(live.facebook, "logged_in", lambda: True)
+    ctx = Context(db=DB(tmp_path / "t.db"), monid=None)
+    p = {"queries": [("BMW", "BMW")], "band": (None, None), "pages": 1}
+    for _ in range(2):
+        try:
+            asyncio.run(live._marketplace(ctx, p))
+        except RuntimeError:
+            pass
+    assert calls[0] == (live.FULL_PAGES, True, False)  # first: every page, through Monid not the account
+    assert calls[1] == (live.FULL_PAGES, True, False)  # nothing found: try the full read again
+    ctx.db.set("fbm_full:bmw:None-None", int(__import__("time").time()))
+    calls.clear()
+    try:
+        asyncio.run(live._marketplace(ctx, p))
+    except RuntimeError:
+        pass
+    assert calls == [(1, False, True)]  # within a week: only what's new, through the account
+
+
+async def test_bazaraki_reads_many_pages_of_a_make_in_parallel(tmp_path, monkeypatch):
+    from autocy.sources.base import Context
+
+    page = gzip.decompress((Path(__file__).parent / "fixtures" / "bazaraki_list.html.gz").read_bytes()).decode()
+    asked = []
+
+    async def fake_fetch(ctx, url, use_browser):
+        asked.append(url)
+        return page
+
+    monkeypatch.setattr(bazaraki, "_fetch", fake_fetch)
+    ctx = Context(db=DB(tmp_path / "t.db"), monid=None)
+    listings, _ = await bazaraki.search(ctx, False, 5, 3, make="BMW")
+    assert len(asked) == 5 and asked[-1].endswith("page=5") or "page=5" in " ".join(asked)
+    assert len(listings) >= 60

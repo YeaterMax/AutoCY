@@ -190,7 +190,7 @@ async def _fetch_band(ctx: Context, url: str, state: dict) -> tuple[list[Listing
 
 async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: bool = False,
                  concurrency: int = 5, use_browser: bool = False, query: str = "",
-                 band: Band = (None, None)) -> tuple[list[Listing], bool]:
+                 band: Band = (None, None), use_account: bool = True) -> tuple[list[Listing], bool]:
     """Read the island-wide vehicles feed, newest first. Returns (listings, complete).
 
     A logged-out page shows only ~24 listings, so a full page means there may be more: the price range is then
@@ -200,7 +200,7 @@ async def scrape(ctx: Context, center: str, radius: int, max_pages: int, sweep: 
     out: list[Listing] = []
     queue: list[Band] = [band]
     pages, errors = 0, 0
-    state = {"browser": use_browser}
+    state = {"browser": use_browser, "account": use_account and facebook.logged_in()}
     while queue and pages < max_pages:
         state.setdefault("account", facebook.logged_in())
         # The account reads one page at a time; anonymous browser tabs are heavy on RAM.

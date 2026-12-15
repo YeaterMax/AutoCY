@@ -22,6 +22,10 @@ log = logging.getLogger("autocy")
 
 CACHE_SECONDS = 600
 SOURCE_TIMEOUT = 120
+LONG_TIMEOUT = 300  # a first full read of a make is up to 30-40 pages
+FULL_EVERY = 7 * 86400
+FULL_PAGES = 40
+BAZARAKI_FULL_PAGES = 30  # 1,800 ads of one make, ~$0.08
 LIVE_SOURCES = ("bazaraki", "fb_marketplace", "telegram")
 
 JOBS: dict[str, dict[str, Any]] = {}
@@ -72,18 +76,35 @@ def plan(f: dict[str, Any], sources_off: list[str]) -> dict[str, dict[str, Any]]
 async def _bazaraki(ctx: Context, p: dict[str, Any]) -> list:
     # Sold/deleted Bazaraki ads are marked by the weekly full sweep: promoted ads and rough posting times make
     # "missing from the newest pages" unreliable.
+    # Until the weekly sweep has run, the first search for a make reads all of its pages (60 ads each, up to
+    # BAZARAKI_FULL_PAGES); after that, only the newest pages.
+    swept = time.time() - (ctx.db.get("sweep:bazaraki") or 0) < FULL_EVERY
     out = []
     for s in p["searches"]:
-        out += (await bazaraki.search(ctx, config.bazaraki_browser, p["pages"], **s))[0]
+        key = f"bzk_full:{(s.get('make') or '').lower()}"
+        full = bool(s.get("make")) and not swept and time.time() - (ctx.db.get(key) or 0) > FULL_EVERY
+        listings, _ = await bazaraki.search(ctx, config.bazaraki_browser, BAZARAKI_FULL_PAGES if full else p["pages"],
+                                            config.concurrency, **s)
+        if full and listings:
+            ctx.db.set(key, int(time.time()))
+        out += listings
     return out
 
 
 async def _marketplace(ctx: Context, p: dict[str, Any]) -> list:
     out = []
     for query, make in p["queries"]:
+        # The first search for a make reads every page of it (price slices of ~24); for a week after that, a
+        # search only reads what's new since the previous one, since the rest is already stored.
+        key = f"fbm_full:{query.lower()}:{p['band'][0]}-{p['band'][1]}"
+        # Full reads go through Monid even with the Facebook account: 40 pages in a row would get it locked.
+        full = bool(query) and time.time() - (ctx.db.get(key) or 0) > FULL_EVERY
         listings, complete = await fb_marketplace.scrape(
-            ctx, config.marketplace_center, config.marketplace_radius_km, p["pages"], sweep=True,
-            concurrency=config.concurrency, use_browser=config.marketplace_browser, query=query, band=p["band"])
+            ctx, config.marketplace_center, config.marketplace_radius_km, FULL_PAGES if full else p["pages"],
+            sweep=full, concurrency=config.concurrency, use_browser=config.marketplace_browser, query=query,
+            band=p["band"], use_account=not full)
+        if full and listings:
+            ctx.db.set(key, int(time.time()))
         if not listings and not complete:
             raise RuntimeError("no Marketplace page could be loaded (see the notes)")
         if make and len(listings) >= 5:
@@ -109,7 +130,8 @@ async def _run(db: DB, job_id: str, f: dict[str, Any]) -> None:
                 coro = _marketplace(ctx, p)
             else:
                 coro = telegram.search(ctx, p["terms"])
-            listings = await asyncio.wait_for(coro, SOURCE_TIMEOUT)
+            listings = await asyncio.wait_for(coro, LONG_TIMEOUT if name in ("fb_marketplace", "bazaraki")
+                                              else SOURCE_TIMEOUT)
             state.update(found=0, new=0, sold=0)
             for l in {l.source_id: l for l in listings}.values():
                 result = db.upsert(l)

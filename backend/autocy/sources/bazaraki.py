@@ -148,22 +148,38 @@ def search_url(make: Optional[str] = None, district: Optional[str] = None, price
     return url + ("?" + urlencode(params) if params else "")
 
 
-async def search(ctx: Context, use_browser: bool, pages: int = 2, **filters) -> tuple[list[Listing], bool]:
-    """Fetch the newest `pages` result pages for these filters. Returns (listings, every page read)."""
-    out: list[Listing] = []
-    for page in range(1, pages + 1):
-        html = await _fetch(ctx, search_url(page=page, **filters), use_browser)
-        use_browser = use_browser and browser.last_ok
-        listings = parse_page(html)
-        if not listings:
-            # An unknown make slug shows no adverts: search the make's name as text instead.
-            if page == 1 and filters.get("make") and not filters.get("q"):
-                return await search(ctx, use_browser, pages, **{**filters, "make": None, "q": filters["make"]})
-            return out, page > 1 and total_count(html) is not None
-        out += listings
-        if len(listings) < PAGE_SIZE:
-            break
-    return out, True
+async def search(ctx: Context, use_browser: bool, pages: int = 2, concurrency: int = 5,
+                 **filters) -> tuple[list[Listing], bool]:
+    """Fetch the newest `pages` result pages for these filters. Returns (listings, every page read).
+
+    Page 1 says how many ads match, so the remaining pages are fetched in parallel."""
+    html = await _fetch(ctx, search_url(page=1, **filters), use_browser)
+    use_browser = use_browser and browser.last_ok
+    out = parse_page(html)
+    if not out:
+        # An unknown make slug shows no adverts: search the make's name as text instead.
+        if filters.get("make") and not filters.get("q"):
+            return await search(ctx, use_browser, pages, concurrency, **{**filters, "make": None, "q": filters["make"]})
+        return out, False
+    if len(out) < PAGE_SIZE or pages <= 1:
+        return out, True
+    total = total_count(html)
+    last = min(pages, -(-total // PAGE_SIZE)) if total else pages
+    sem = asyncio.Semaphore(concurrency)
+
+    async def one(page: int) -> list[Listing]:
+        async with sem:
+            return parse_page(await _fetch(ctx, search_url(page=page, **filters), use_browser))
+
+    results = await asyncio.gather(*[one(n) for n in range(2, last + 1)], return_exceptions=True)
+    failed = 0
+    for res in results:
+        if isinstance(res, BaseException):
+            failed += 1
+            ctx.note(f"bazaraki: a results page failed: {res}")
+        else:
+            out += res
+    return out, failed == 0 and bool(total) and last * PAGE_SIZE >= total
 
 
 def page_url(page: int) -> str:
