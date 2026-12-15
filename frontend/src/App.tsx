@@ -39,16 +39,24 @@ function Login({ onDone }: { onDone: () => void }) {
 
 function LiveStrip({ job }: { job: LiveJob | null }) {
   if (!job || !Object.keys(job.sources).length) return null;
+  const problems = [
+    ...Object.entries(job.sources).filter(([, s]) => s.error).map(([name, s]) => `${sourceName(name)}: ${s.error}`),
+    ...(job.notes || []),
+  ];
   return (
     <div className="live">
-      {!job.done && <span className="spinner small" />}
-      <span>{job.done ? "Checked live:" : "Checking live:"}</span>
-      {Object.entries(job.sources).map(([name, s]) => (
-        <span key={name} className={`live-src ${s.state}`} title={s.error}>
-          {sourceName(name)}{" "}
-          {s.state === "running" ? "…" : s.state === "error" ? "✕" : s.new ? `+${s.new}` : "✓"}
-        </span>
-      ))}
+      <div className="live-row">
+        {!job.done && <span className="spinner small" />}
+        <span>{job.done ? "Checked live:" : "Checking live:"}</span>
+        {Object.entries(job.sources).map(([name, s]) => (
+          <span key={name} className={`live-src ${s.state}`}>
+            {sourceName(name)}{" "}
+            {s.state === "running" ? "…" : s.state === "error" ? "✕" : s.new ? `+${s.new}` : "✓"}
+          </span>
+        ))}
+        {job.done && job.cost_usd > 0 && <span>${job.cost_usd.toFixed(3)}</span>}
+      </div>
+      {problems.map((p) => <div key={p} className="live-note">{p}</div>)}
     </div>
   );
 }

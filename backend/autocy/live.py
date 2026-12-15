@@ -14,7 +14,7 @@ from typing import Any, Optional
 from . import scrape
 from .config import config
 from .db import DB
-from .monid import Monid
+from .monid import BudgetExceeded, Monid
 from .sources import bazaraki, browser, fb_marketplace, telegram
 from .sources.base import Context
 
@@ -58,9 +58,7 @@ def plan(f: dict[str, Any], sources_off: list[str]) -> dict[str, dict[str, Any]]
                            "pages": 2 if len(makes) <= 1 else 1}
     if "fb_marketplace" in wanted:
         model = models[0] if len(makes) == 1 and len(models) == 1 else ""
-        queries = [f"{m} {model}".strip() for m in makes] or [q]
-        if makes and q:
-            queries = [f"{x} {q}" for x in queries]
+        queries = [(f"{m} {model} {q}".strip(), m) for m in makes] or [(q, None)]
         out["fb_marketplace"] = {"queries": queries, "band": price, "pages": max(2, 4 // len(queries))}
     terms = telegram.search_terms(makes, q)
     if "telegram" in wanted and terms:
@@ -68,34 +66,34 @@ def plan(f: dict[str, Any], sources_off: list[str]) -> dict[str, dict[str, Any]]
     return {k: v for k, v in out.items() if k not in sources_off}
 
 
-async def _bazaraki(ctx: Context, p: dict[str, Any], started: int) -> list:
+async def _bazaraki(ctx: Context, p: dict[str, Any]) -> list:
+    # Sold/deleted Bazaraki ads are marked by the weekly full sweep: promoted ads and rough posting times make
+    # "missing from the newest pages" unreliable.
     out = []
     for s in p["searches"]:
-        listings, complete = await bazaraki.search(ctx, config.bazaraki_browser, p["pages"], **s)
-        out += listings
-        # The newest results were all read: cached ads from the same window that are missing were sold/deleted.
-        unfiltered = not (s["q"] or s["price_min"] or s["price_max"] or s["district"])
-        oldest = listings[-1].posted_at if listings else None
-        if complete and unfiltered and oldest:
-            gone = ctx.db.mark_gone("bazaraki", [l.source_id for l in listings], oldest, started, s["make"])
-            if gone:
-                ctx.note(f"bazaraki: {gone} cached ads no longer listed")
+        out += (await bazaraki.search(ctx, config.bazaraki_browser, p["pages"], **s))[0]
     return out
 
 
 async def _marketplace(ctx: Context, p: dict[str, Any]) -> list:
     out = []
-    for query in p["queries"]:
-        listings, _ = await fb_marketplace.scrape(
+    for query, make in p["queries"]:
+        listings, complete = await fb_marketplace.scrape(
             ctx, config.marketplace_center, config.marketplace_radius_km, p["pages"], sweep=True,
             concurrency=config.concurrency, use_browser=config.marketplace_browser, query=query, band=p["band"])
+        if not listings and not complete:
+            raise RuntimeError("no page could be loaded")
+        if make and len(listings) >= 5:
+            share = sum(l.make == make for l in listings) / len(listings)
+            if share < 0.5:
+                ctx.note(f"Marketplace: only {share:.0%} of results for '{query}' were {make}s "
+                         "(Facebook may be ignoring the search words)")
         out += listings
     return out
 
 
 async def _run(db: DB, job_id: str, f: dict[str, Any]) -> None:
     job = JOBS[job_id]
-    started = int(time.time())
     monid = Monid(scrape.run_budget(db))
     ctx = Context(db=db, monid=monid)
 
@@ -103,7 +101,7 @@ async def _run(db: DB, job_id: str, f: dict[str, Any]) -> None:
         state = job["sources"][name]
         try:
             if name == "bazaraki":
-                coro = _bazaraki(ctx, p, started)
+                coro = _bazaraki(ctx, p)
             elif name == "fb_marketplace":
                 coro = _marketplace(ctx, p)
             else:
@@ -118,6 +116,8 @@ async def _run(db: DB, job_id: str, f: dict[str, Any]) -> None:
             state["state"] = "done"
         except asyncio.TimeoutError:
             state.update(state="error", error="took too long")
+        except BudgetExceeded:
+            state.update(state="error", error="monthly limit reached (free browser blocked)")
         except Exception as e:
             log.exception("live %s failed", name)
             state.update(state="error", error=str(e)[:200])
@@ -156,4 +156,5 @@ def status(job_id: str) -> Optional[dict[str, Any]]:
     job = JOBS.get(job_id)
     if job is None:
         return None
-    return {"id": job_id, "done": job["done"], "sources": job["sources"], "cost_usd": job.get("cost_usd", 0)}
+    return {"id": job_id, "done": job["done"], "sources": job["sources"], "cost_usd": job.get("cost_usd", 0),
+            "notes": job.get("notes", [])}

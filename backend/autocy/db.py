@@ -178,24 +178,6 @@ class DB:
         return self.execute("UPDATE listings SET status = 'removed' WHERE source = ? AND last_seen < ? "
                             "AND status IN ('active', 'pending')", [source, before]).rowcount
 
-    def mark_gone(self, source: str, seen_ids: list[str], since: int, before: int, make: Optional[str] = None) -> int:
-        """After a live search read every result posted since `since`: cached ones that weren't there are gone.
-
-        Only listings stored before the search started (`before`) count, and nothing is marked if it would be more
-        than a fifth of what the search saw (a sign the search went wrong).
-        """
-        where = "source = ? AND status IN ('active', 'pending') AND posted_at >= ? AND first_seen < ?"
-        params: list[Any] = [source, since, before]
-        if make:
-            where += " AND make = ?"
-            params.append(make)
-        gone = [r["id"] for r in self.query(f"SELECT id, source_id FROM listings WHERE {where}", params)
-                if r["source_id"] not in set(seen_ids)]
-        if not gone or len(gone) > max(2, len(seen_ids) // 5):
-            return 0
-        return self.execute(f"UPDATE listings SET status = 'removed' WHERE id IN ({', '.join('?' * len(gone))})",
-                            gone).rowcount
-
     def expire_social(self, max_age_days: int) -> int:
         """Social posts can't be re-checked cheaply; after a while assume the car is gone."""
         cutoff = int(time.time()) - max_age_days * 86400

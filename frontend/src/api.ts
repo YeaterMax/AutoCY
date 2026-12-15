@@ -101,7 +101,7 @@ export type Status = {
 export type Settings = { monthly_budget: number | null; sources_off: string[] };
 
 export type LiveSource = { state: "running" | "done" | "error"; found?: number; new?: number; sold?: number; error?: string };
-export type LiveJob = { id: string; done: boolean; sources: Record<string, LiveSource>; cost_usd: number };
+export type LiveJob = { id: string; done: boolean; sources: Record<string, LiveSource>; cost_usd: number; notes: string[] };
 
 export class AuthError extends Error {}
 

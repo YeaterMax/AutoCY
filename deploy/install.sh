@@ -110,9 +110,23 @@ WantedBy=multi-user.target
 EOF
 cat > /usr/local/bin/autocy <<EOF
 #!/bin/sh
-# Run an AutoCY command as the service user, e.g.: autocy telegram-login | autocy scrape | autocy backfill
+# Run an AutoCY command as the service user, e.g.: autocy telegram-login | autocy backfill
 set -a; . $ENV_FILE; set +a
 export PLAYWRIGHT_BROWSERS_PATH=$DATA/browsers
+if [ "\$1" = telegram-login ]; then
+  if [ -z "\$TELEGRAM_API_ID" ] || [ -z "\$TELEGRAM_API_HASH" ]; then
+    echo "Telegram app keys: https://my.telegram.org -> API development tools (any app name works)."
+    printf 'api_id: '; read TELEGRAM_API_ID
+    printf 'api_hash: '; read TELEGRAM_API_HASH
+    sed -i "s/^TELEGRAM_API_ID=.*/TELEGRAM_API_ID=\$TELEGRAM_API_ID/; s/^TELEGRAM_API_HASH=.*/TELEGRAM_API_HASH=\$TELEGRAM_API_HASH/" $ENV_FILE
+    export TELEGRAM_API_ID TELEGRAM_API_HASH
+  fi
+  systemctl stop autocy
+  rm -f $DATA/telegram.session
+  cd $APP/backend && sudo -E -u autocy $APP/.venv/bin/python -m autocy telegram-login
+  systemctl start autocy
+  exit
+fi
 cd $APP/backend && exec sudo -E -u autocy $APP/.venv/bin/python -m autocy "\$@"
 EOF
 chmod +x /usr/local/bin/autocy

@@ -18,11 +18,11 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
 ```
 
 - **Live search** (`live.py`): when you search, the server asks Bazaraki (filtered URL, newest 2 pages), Marketplace
-  (`query=` + price range) and every Telegram channel/group (the account's own search; the free web preview search
-  misses a lot) for those filters right then. Stored results show at once, live ones as each platform answers.
-  The same filters within 10 minutes reuse the last answer. Bazaraki ads missing from the newest pages they should be
-  on are marked removed; Telegram posts edited to say SOLD/продано/πουλήθηκε get a sold tag; Marketplace reports
-  sold itself. Recently sold cars stay in results for two weeks with the tag.
+  (`query=` + price range) and the 25 busiest Telegram channels/groups (the account's own search; the free web
+  preview search misses a lot) for those filters right then. A Telegram FloodWait pauses live Telegram search until
+  it passes. Stored results show at once, live ones as each platform answers.
+  The same filters within 10 minutes reuse the last answer. Telegram posts edited to say SOLD/продано/πουλήθηκε
+  get a sold tag; Marketplace reports sold itself; sold Bazaraki ads are found by the weekly sweep. Recently sold cars stay in results for two weeks with the tag.
 - Each scheduled run only fetches what is new since the last run (newest first, stop at known listings).
 - Once a week (`AUTOCY_SWEEP_DAYS`) a run does a **full sweep**: every Bazaraki page (~205) and every Marketplace
   price slice (split until each fits on one page, up to `AUTOCY_FB_SWEEP_PAGES`). After a complete sweep, listings
@@ -72,11 +72,12 @@ app password, the Monid API key and (optionally) Telegram API credentials, then 
 Afterwards:
 
 ```sh
-autocy telegram-login   # connect the Telegram account (phone number + login code)
-autocy backfill         # one-time load of all current Bazaraki ads
-autocy scrape           # run a search now
+autocy telegram-login   # connect the Telegram account (asks for the app keys if missing, then phone + code)
 journalctl -u autocy -f # logs
 ```
+
+Run searches from the app (Sources → Search all sources now). Running `autocy scrape`/`autocy backfill` while the
+service is up competes with it for the Telegram session; stop the service first (`systemctl stop autocy`).
 
 Re-run the install command to update.
 

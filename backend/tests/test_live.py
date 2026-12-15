@@ -23,7 +23,7 @@ def test_marketplace_feed_url_with_query():
 def test_plan_asks_each_platform_for_the_filters():
     p = live.plan({"make": ["BMW"], "model": ["X5"], "price_max": 20000.0, "q": ""}, [])
     assert p["bazaraki"]["searches"][0]["make"] == "BMW" and p["bazaraki"]["searches"][0]["price_max"] == 20000
-    assert p["fb_marketplace"]["queries"] == ["BMW X5"] and p["fb_marketplace"]["band"] == (None, 20000)
+    assert p["fb_marketplace"]["queries"] == [("BMW X5", "BMW")] and p["fb_marketplace"]["band"] == (None, 20000)
     assert p["telegram"]["terms"] == ["BMW", "бмв"]
     # No make and no text: Telegram has nothing to search for; switched-off sources are skipped.
     p = live.plan({"district": ["Paphos"]}, ["fb_marketplace"])
@@ -39,21 +39,6 @@ def test_sold_posts_are_tagged():
     assert not parse.is_sold("Selling my Toyota Yaris 2015 €8500")
     l = telegram.message_to_listing("x", 1, "SOLD Toyota Yaris 2015 hybrid 8500€ Limassol", None, [])
     assert l and l.status == "sold"
-
-
-def test_mark_gone_only_within_the_searched_window(tmp_path):
-    db = DB(tmp_path / "t.db")
-    now = int(time.time())
-    for i, posted in enumerate([now - 100, now - 200, now - 300, now - 99999]):
-        db.upsert(Listing(source="bazaraki", source_id=str(i), url="u", title="t", make="BMW", posted_at=posted),
-                  now=now - 3600)
-    for i in range(4, 14):
-        db.upsert(Listing(source="bazaraki", source_id=str(i), url="u", title="t", make="BMW", posted_at=now - 50))
-    seen = [str(i) for i in range(4, 14)] + ["0"]
-    # "1" and "2" were posted inside the window but are no longer listed; "3" is older than the window.
-    assert db.mark_gone("bazaraki", seen, since=now - 500, before=now - 60, make="BMW") == 2
-    status = {r["source_id"]: r["status"] for r in db.query("SELECT source_id, status FROM listings")}
-    assert status["1"] == status["2"] == "removed" and status["0"] == status["3"] == "active"
 
 
 def test_recently_sold_listings_show_with_their_tag(tmp_path):
@@ -111,3 +96,32 @@ async def test_bazaraki_search_falls_back_to_text_for_unknown_make_slug(tmp_path
                                                price_max=None, q="")
     assert asked[0].endswith("/tesla-x/") and asked[1].endswith("?q=Tesla+X")
     assert listings and complete
+
+
+async def test_telegram_search_keeps_partial_results_and_backs_off(tmp_path, monkeypatch):
+    from autocy.sources.base import Context
+
+    db = DB(tmp_path / "t.db")
+    for h in ("fast", "slow", "busy"):
+        db.add_channel("telegram", h, h, "channel")
+    ctx = Context(db=db, monid=None)
+    monkeypatch.setattr(telegram, "account_ready", lambda: False)
+
+    class FloodWaitError(Exception):
+        seconds = 300
+
+    async def fake_preview(http, handle, term):
+        import asyncio
+
+        if handle == "slow":
+            await asyncio.sleep(10)
+        if handle == "busy":
+            await asyncio.sleep(0.1)
+            raise FloodWaitError()
+        return [Listing(source="telegram", source_id=f"{handle}/1", url="u", title="BMW 320d", make="BMW")]
+
+    monkeypatch.setattr(telegram, "_search_preview", fake_preview)
+    res = await telegram.search(ctx, ["BMW"], timeout=0.5, concurrency=3)
+    assert [l.source_id for l in res] == ["fast/1"]  # the slow channel is cut off, the fast one kept
+    assert db.get(telegram.COOLDOWN_KEY) > time.time() + 200
+    assert await telegram.search(ctx, ["BMW"]) == []  # paused until the cooldown passes

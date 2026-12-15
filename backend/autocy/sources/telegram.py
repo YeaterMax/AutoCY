@@ -273,7 +273,7 @@ def search_terms(make: list[str], q: str = "") -> list[str]:
     from .. import vocab
 
     terms = []
-    for m in make[:3]:
+    for m in make[:2]:
         terms.append(m)
         terms += [a for a in vocab.MAKES.get(m, []) if not a.isascii()][:1]
     if not terms and q.strip():
@@ -281,13 +281,15 @@ def search_terms(make: list[str], q: str = "") -> list[str]:
     return terms
 
 
-async def _search_account(client, handle: str, term: str, limit: int) -> list[Listing]:
+async def _search_account(client, handle: str, term: str, limit: int, photos: list[int]) -> list[Listing]:
     out = []
     async for msg in client.iter_messages(handle, search=term, limit=limit):
         text = msg.message or ""
-        l = message_to_listing(handle, msg.id, text, int(msg.date.timestamp()),
-                               await _photo(client, handle, msg if msg.photo else None)) if text else None
+        l = message_to_listing(handle, msg.id, text, int(msg.date.timestamp()), []) if text else None
         if l:
+            if msg.photo and photos[0] > 0:  # a few photos per search; the rest show without one
+                photos[0] -= 1
+                l.images = await _photo(client, handle, msg)
             l.seller = _sender(msg)
             out.append(l)
     return out
@@ -301,29 +303,56 @@ async def _search_preview(http: httpx.AsyncClient, handle: str, term: str) -> li
             if (l := message_to_listing(handle, p["id"], p["text"], p["posted"], p["images"]))]
 
 
-async def search(ctx: Context, terms: list[str], limit: int = 30, concurrency: int = 4) -> list[Listing]:
-    """Search every enabled channel/group for `terms` right now (free). Groups need the account."""
-    channels = ctx.db.channels("telegram")
-    if not terms or not channels:
+COOLDOWN_KEY = "telegram_cooldown_until"
+
+
+async def search(ctx: Context, terms: list[str], limit: int = 30, concurrency: int = 3, timeout: float = 60,
+                 max_channels: int = 25, max_photos: int = 12) -> list[Listing]:
+    """Search the busiest channels/groups for `terms` right now (free) and return what was found in time.
+
+    Uses the account's search when it is logged in (groups included); otherwise the web preview's search, which
+    misses many posts. A FloodWait from Telegram pauses live searches until it has passed.
+    """
+    if not terms or time.time() < (ctx.db.get(COOLDOWN_KEY) or 0):
         return []
+    use_account = account_ready()
+    channels = [c for c in ctx.db.channels("telegram") if use_account or c["kind"] != "group"]
+    channels = sorted(channels, key=lambda c: -c["hits"])[:max_channels]
     sem = asyncio.Semaphore(concurrency)
     out: list[Listing] = []
-    use_account = account_ready()
+    stop = asyncio.Event()
 
     async def one(do, handle: str, term: str) -> None:
         async with sem:
+            if stop.is_set():
+                return
             try:
                 out.extend(await do(handle, term))
             except Exception as e:  # FloodWait, private chat, renamed channel...
-                log.info("telegram search @%s %r: %s", handle, term, e)
+                seconds = getattr(e, "seconds", None)
+                if seconds and type(e).__name__.startswith("FloodWait"):
+                    ctx.db.set(COOLDOWN_KEY, int(time.time()) + int(seconds))
+                    ctx.note(f"telegram: asked to slow down for {seconds}s; live Telegram search paused")
+                    stop.set()
+                else:
+                    log.info("telegram search @%s %r: %s", handle, term, e)
+
+    async def run_all(do) -> None:
+        tasks = [asyncio.ensure_future(one(do, ch["handle"], term)) for ch in channels for term in terms]
+        if not tasks:
+            return
+        _, pending = await asyncio.wait(tasks, timeout=timeout)
+        for t in pending:
+            t.cancel()
+        if pending:
+            ctx.note(f"telegram: {len(pending)} of {len(tasks)} channel searches didn't finish in time")
 
     if use_account:
         client = await shared_client()
-        await asyncio.gather(*[one(lambda h, t: _search_account(client, h, t, limit), ch["handle"], term)
-                               for ch in channels for term in terms])
-        return out
-    async with httpx.AsyncClient(timeout=30, follow_redirects=True, verify=config.ca_bundle or True,
-                                 headers={"User-Agent": "Mozilla/5.0"}) as http:
-        await asyncio.gather(*[one(lambda h, t: _search_preview(http, h, t), ch["handle"], term)
-                               for ch in channels if ch["kind"] != "group" for term in terms])
+        photos = [max_photos]
+        await run_all(lambda h, t: _search_account(client, h, t, limit, photos))
+    else:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True, verify=config.ca_bundle or True,
+                                     headers={"User-Agent": "Mozilla/5.0"}) as http:
+            await run_all(lambda h, t: _search_preview(http, h, t))
     return out
