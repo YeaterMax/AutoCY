@@ -94,6 +94,7 @@ export type Status = {
   schedule: { times: string[]; days: number[]; enabled: boolean };
   channels: Channel[];
   telegram_account: boolean;
+  facebook_account: boolean;
   sources: string[];
   settings: Settings;
 };
@@ -102,6 +103,8 @@ export type Settings = { monthly_budget: number | null; sources_off: string[] };
 
 export type LiveSource = { state: "running" | "done" | "error"; found?: number; new?: number; sold?: number; error?: string };
 export type LiveJob = { id: string; done: boolean; sources: Record<string, LiveSource>; cost_usd: number; notes: string[] };
+
+export type LoginState = { state: string; message?: string };
 
 export class AuthError extends Error {}
 
@@ -147,6 +150,9 @@ export const api = {
   status: () => req<Status>("/api/status"),
   refresh: () => req<{ started: boolean; reason?: string }>("/api/refresh", { method: "POST" }),
   setSchedule: (s: Status["schedule"]) => req("/api/schedule", { method: "PUT", body: JSON.stringify(s) }),
+  accountStep: (platform: "telegram" | "facebook", body: Record<string, string>) =>
+    req<LoginState>(`/api/accounts/${platform}`, { method: "POST", body: JSON.stringify(body) }),
+  accountLogout: (platform: "telegram" | "facebook") => req(`/api/accounts/${platform}`, { method: "DELETE" }),
   setSettings: (s: Settings) => req<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
   addChannel: (platform: string, handle: string) =>
     req("/api/channels", { method: "POST", body: JSON.stringify({ platform, handle }) }),

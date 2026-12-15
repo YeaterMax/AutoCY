@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import discovery, live, scrape
+from .sources import facebook, telegram
 from .config import config
 from .db import DB
 from .monid import Monid
@@ -167,7 +168,8 @@ async def status(_: None = Depends(auth)):
         await m.close()
     return {"running": scrape.is_running(), "runs": db.runs(10), "monid_balance": balance,
             "month_cost": scrape.month_spent(db), "schedule": schedule(), "channels": db.channels(enabled_only=False),
-            "telegram_account": scrape.telegram.account_ready(), "sources": config.sources,
+            "telegram_account": telegram.account_ready(), "facebook_account": facebook.logged_in(),
+            "sources": config.sources,
             "settings": scrape.settings(db)}
 
 
@@ -202,6 +204,71 @@ def set_settings(body: Settings, _: None = Depends(auth)):
     budget = None if body.monthly_budget is None else max(0.0, body.monthly_budget)
     db.set("settings", {"monthly_budget": budget, "sources_off": [s for s in body.sources_off if s in config.sources]})
     return scrape.settings(db)
+
+
+# --- connecting the Telegram and Facebook accounts from the app ------------------------------------------------
+
+_logins: dict[str, Any] = {}
+
+
+class LoginStep(BaseModel):
+    step: str  # "start", "code", "password", "check", "cancel"
+    phone: str = ""
+    api_id: str = ""
+    api_hash: str = ""
+    email: str = ""
+    password: str = ""
+    code: str = ""
+
+
+async def _login_step(platform: str, body: LoginStep) -> dict[str, str]:
+    cur = _logins.get(platform)
+    if body.step == "cancel" or (body.step == "start" and cur):
+        if cur:
+            await cur.close()
+        _logins.pop(platform, None)
+        if body.step == "cancel":
+            return {"state": "cancelled"}
+    if body.step == "start":
+        cur = _logins[platform] = telegram.Login() if platform == "telegram" else facebook.Login()
+        result = await (cur.start(body.phone, body.api_id, body.api_hash) if platform == "telegram"
+                        else cur.start(body.email, body.password))
+    elif cur is None:
+        return {"state": "error", "message": "Start again."}
+    elif body.step == "code":
+        result = await cur.code(body.code)
+    elif body.step == "password" and platform == "telegram":
+        result = await cur.password(body.password)
+    else:
+        result = await cur.check()
+    if result["state"] in ("ok", "error", "keys"):
+        await cur.close()
+        _logins.pop(platform, None)
+    return result
+
+
+@app.post("/api/accounts/{platform}")
+async def account_login(platform: str, body: LoginStep, _: None = Depends(auth)):
+    if platform not in ("telegram", "facebook"):
+        raise HTTPException(404)
+    try:
+        return await _login_step(platform, body)
+    except Exception as e:
+        log.exception("%s login", platform)
+        cur = _logins.pop(platform, None)
+        if cur:
+            await cur.close()
+        return {"state": "error", "message": str(e)[:300]}
+
+
+@app.delete("/api/accounts/{platform}")
+async def account_logout(platform: str, _: None = Depends(auth)):
+    if platform == "facebook":
+        facebook.state_path().unlink(missing_ok=True)
+    elif platform == "telegram":
+        await telegram.disconnect()
+        config.telegram_session.unlink(missing_ok=True)
+    return {"ok": True}
 
 
 class ChannelBody(BaseModel):

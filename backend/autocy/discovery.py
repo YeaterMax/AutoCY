@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 from .db import DB
 from .monid import BudgetExceeded, MonidError
-from .sources import telegram
+from .sources import facebook, telegram
 from .sources.base import Context
 
 # Known sources to start from; discovery adds more over time.
@@ -43,6 +43,9 @@ QUERIES = {
                 "μεταχειρισμένα αυτοκίνητα κύπρος έκθεση", "αυτοκίνητα προς πώληση λεμεσός",
                 "подержанные автомобили кипр продажа", "japanese used cars cyprus dealer"],
 }
+# Facebook's own group search (logged-in account).
+FB_GROUP_SEARCHES = ["cars cyprus", "cars for sale cyprus", "авто кипр", "машины кипр", "αυτοκίνητα κύπρος",
+                     "cars limassol", "cars paphos", "cars larnaca", "cars nicosia"]
 # Search hits that are never a single car site of their own.
 _NOT_WEBSITES = ("facebook.", "instagram.", "t.me", "youtube.", "tiktok.", "bazaraki.", "twitter.", "x.com",
                  "linkedin.", "wikipedia.", "tripadvisor.", "kayak.", "rent", "olx.", "autotrader.co.uk", "google.")
@@ -103,6 +106,11 @@ async def discover(ctx: Context, force: bool = False) -> int:
             added += await telegram.discover_with_account(ctx)
         except Exception as e:
             ctx.note(f"discovery: telegram search failed: {e}")
+    if facebook.logged_in():
+        try:
+            added += await facebook.discover_groups(ctx, FB_GROUP_SEARCHES)
+        except Exception as e:
+            ctx.note(f"discovery: facebook group search failed: {e}")
     ctx.db.set("last_discovery", int(time.time()))
     ctx.note(f"discovery: {added} new sources")
     return added

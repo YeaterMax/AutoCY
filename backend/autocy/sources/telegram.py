@@ -6,6 +6,7 @@ is used to discover new car channels and groups.
 """
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -142,10 +143,26 @@ async def _preview_channel(http: httpx.AsyncClient, ctx: Context, ch: dict) -> l
 
 # --- account (Telethon) ------------------------------------------------------
 
+def _keys_path():
+    return config.data_dir / "telegram_app.json"
+
+
+def app_keys() -> tuple[int, str]:
+    """The Telegram app's api_id/api_hash: from the env file, or as entered in the app."""
+    if config.telegram_api_id and config.telegram_api_hash:
+        return config.telegram_api_id, config.telegram_api_hash
+    try:
+        d = json.loads(_keys_path().read_text())
+        return int(d["api_id"]), str(d["api_hash"])
+    except (OSError, ValueError, KeyError):
+        return 0, ""
+
+
 def _client():
     from telethon import TelegramClient
 
-    return TelegramClient(str(config.telegram_session), config.telegram_api_id, config.telegram_api_hash)
+    api_id, api_hash = app_keys()
+    return TelegramClient(str(config.telegram_session), api_id, api_hash)
 
 
 _shared = None
@@ -168,8 +185,69 @@ async def shared_client():
     return _shared
 
 
+async def disconnect() -> None:
+    global _shared
+    async with _shared_lock:
+        if _shared is not None:
+            await _shared.disconnect()
+            _shared = None
+
+
 def account_ready() -> bool:
-    return bool(config.telegram_api_id and config.telegram_api_hash and config.telegram_session.exists())
+    return bool(all(app_keys()) and config.telegram_session.exists())
+
+
+class Login:
+    """Logging the account in from the app: phone number, then the code Telegram sends, then the 2FA password."""
+
+    def __init__(self):
+        self.client = None
+        self.phone = ""
+
+    async def start(self, phone: str, api_id: str = "", api_hash: str = "") -> dict[str, str]:
+        if str(api_id).strip() and api_hash.strip():
+            path = _keys_path()
+            path.write_text(json.dumps({"api_id": int(str(api_id).strip()), "api_hash": api_hash.strip()}))
+            path.chmod(0o600)
+        if not all(app_keys()):
+            return {"state": "keys", "message": "Enter the api_id and api_hash from my.telegram.org first."}
+        await disconnect()  # the new account replaces the old session
+        config.telegram_session.unlink(missing_ok=True)
+        self.client = _client()
+        await self.client.connect()
+        self.phone = phone.strip()
+        await self.client.send_code_request(self.phone)
+        return {"state": "code", "message": "Telegram sent a login code to the Telegram app on that phone."}
+
+    async def code(self, code: str) -> dict[str, str]:
+        from telethon import errors
+
+        try:
+            await self.client.sign_in(self.phone, code.strip())
+        except errors.SessionPasswordNeededError:
+            return {"state": "password", "message": "This account has a two-step verification password."}
+        except (errors.PhoneCodeInvalidError, errors.PhoneCodeExpiredError) as e:
+            return {"state": "code", "message": f"That code didn't work ({type(e).__name__}). Try again."}
+        return await self._done()
+
+    async def password(self, password: str) -> dict[str, str]:
+        from telethon import errors
+
+        try:
+            await self.client.sign_in(password=password)
+        except errors.PasswordHashInvalidError:
+            return {"state": "password", "message": "Wrong password. Try again."}
+        return await self._done()
+
+    async def _done(self) -> dict[str, str]:
+        me = await self.client.get_me()
+        await self.close()
+        return {"state": "ok", "message": f"Connected as {me.first_name or ''} (@{me.username or me.id})."}
+
+    async def close(self) -> None:
+        if self.client is not None:
+            await self.client.disconnect()
+            self.client = None
 
 
 async def _photo(client, handle: str, msg) -> list[str]:

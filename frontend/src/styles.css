@@ -251,3 +251,11 @@ img { display: block; }
 .live .live-src.done { color: var(--text); }
 .live .live-src.error { color: var(--muted); text-decoration: line-through; }
 .spinner.small { width: 12px; height: 12px; }
+
+.account { padding: 12px 0; border-top: 1px solid var(--border); }
+.account:first-of-type { border-top: 0; padding-top: 4px; }
+.account .name { margin-bottom: 4px; }
+.account p { margin: 6px 0; }
+.login-form { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.account > .btn { margin-top: 6px; }
+.account-msg { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }

@@ -12,7 +12,8 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
                                          ├─ bazaraki        free stealth browser, Monid fallback ($0.0025/page)
                                          ├─ fb_marketplace  free stealth browser, logged out, island-wide; Monid fallback
                                          ├─ telegram        free: t.me/s previews, or the account (groups + search)
-                                         ├─ fb_groups       Monid/Apify, per post (~$0.0026), off by default
+                                         ├─ fb_groups       logged-in spare account in the server browser (free);
+                                         │                  without it Monid/Apify per post (~$0.0026), off by default
                                          ├─ instagram       Monid/Apify, per post (~$0.0014), off by default
                                          └─ websites        any car site / dealer stock page, fetched directly (free)
 ```
@@ -58,26 +59,24 @@ Telegram channels/groups and Instagram, and lets you filter them, save them and 
 
 ## Server setup
 
-On a fresh Ubuntu 24.04 server, as root:
+On a fresh Ubuntu 22.04/24.04 server, as root (the repo is public; it holds no keys):
 
 ```sh
-read -rs -p "GitHub token: " GH_TOKEN; echo; export GH_TOKEN BRANCH=main
-bash <(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-  https://raw.githubusercontent.com/YeaterMax/AutoCY/$BRANCH/deploy/install.sh)
+BRANCH=main bash <(curl -fsSL "https://raw.githubusercontent.com/YeaterMax/AutoCY/main/deploy/install.sh?nocache=$(date +%s)")
 ```
 
-The token is a GitHub fine-grained token with read-only "Contents" access to this repo. The script asks for an
-app password, the Monid API key and (optionally) Telegram API credentials, then prints the app's URL.
+It asks for an app password (and optionally a Monid key), then prints the app's URL. Then, in the app,
+Sources → Accounts:
 
-Afterwards:
+- **Telegram**: phone number of a spare account, the code Telegram sends, and (once) the api_id/api_hash from
+  my.telegram.org. Searches every channel and group.
+- **Facebook**: email + password of a spare account; the server's browser logs in, asks the app for a code if
+  Facebook wants one, and keeps only the session (data/facebook.json), not the password. Facebook groups are then
+  read for free and found with Facebook's own group search.
 
-```sh
-autocy telegram-login   # connect the Telegram account (asks for the app keys if missing, then phone + code)
-journalctl -u autocy -f # logs
-```
-
-Run searches from the app (Sources → Search all sources now). Running `autocy scrape`/`autocy backfill` while the
-service is up competes with it for the Telegram session; stop the service first (`systemctl stop autocy`).
+Run searches from the app (Sources → Search all sources now). `journalctl -u autocy -f` shows the logs. Running
+`autocy scrape`/`autocy backfill` while the service is up competes with it for the Telegram session; stop the service
+first (`systemctl stop autocy`).
 
 Re-run the install command to update.
 

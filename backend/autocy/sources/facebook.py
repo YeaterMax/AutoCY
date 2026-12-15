@@ -1,0 +1,348 @@
+"""Facebook through a logged-in spare account in the server's browser: group feeds for free.
+
+The login happens once, from the app (Sources → Connect Facebook): the server's browser fills in the login form,
+asks the app for a security code if Facebook wants one, and keeps the session in data/facebook.json. The
+password itself is never stored.
+
+Group pages embed their posts as JSON (in the page and in the /api/graphql/ responses loaded while scrolling).
+Rather than depend on Facebook's exact layout, posts are found by walking that JSON for story objects.
+"""
+
+import asyncio
+import json
+import logging
+import random
+import re
+import time
+from typing import Any, Iterator, Optional
+
+from .. import parse
+from ..config import config
+from ..models import Listing
+from .base import Context
+from .social import _sale_listing
+
+log = logging.getLogger("autocy")
+
+SOURCE = "fb_groups"
+HOME = "https://www.facebook.com/"
+LOGIN_URL = "https://www.facebook.com/login/"
+_SCRIPT_JSON = re.compile(r'<script type="application/json"[^>]*>(.*?)</script>', re.S)
+_GROUP_LINK = re.compile(r"facebook\.com/groups/([A-Za-z0-9_.\-]+)")
+
+
+def state_path():
+    return config.data_dir / "facebook.json"
+
+
+def logged_in() -> bool:
+    return state_path().exists()
+
+
+# --- reading posts out of Facebook's JSON -------------------------------------
+
+def json_blobs(text: str) -> Iterator[Any]:
+    """JSON values in a page (<script type="application/json">) or a GraphQL response (one JSON per line)."""
+    chunks = _SCRIPT_JSON.findall(text) if "<script" in text else text.removeprefix("for (;;);").splitlines()
+    for chunk in chunks:
+        chunk = chunk.strip()
+        if chunk.startswith(("{", "[")):
+            try:
+                yield json.loads(chunk)
+            except ValueError:
+                continue
+
+
+def _walk(obj: Any) -> Iterator[dict]:
+    stack = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            yield cur
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+
+
+def _first(obj: Any, key: str, want=str) -> Any:
+    for d in _walk(obj):
+        v = d.get(key)
+        if isinstance(v, want) and v:
+            return v
+    return None
+
+
+def _story_text(story: dict) -> str:
+    for d in _walk(story):
+        msg = d.get("message")
+        if isinstance(msg, dict) and isinstance(msg.get("text"), str) and msg["text"].strip():
+            return msg["text"]
+    return ""
+
+
+def _images(story: dict) -> list[str]:
+    out: list[str] = []
+    for d in _walk(story):
+        for key in ("photo_image", "image", "large_share_image"):
+            v = d.get(key)
+            uri = v.get("uri") if isinstance(v, dict) else None
+            if isinstance(uri, str) and ("fbcdn" in uri or "scontent" in uri) and uri not in out:
+                out.append(uri)
+    return out[:12]
+
+
+def extract_posts(blobs: list[Any]) -> list[dict]:
+    """Posts found in Facebook's JSON: id, text, creation time, link, photos, author."""
+    posts: dict[str, dict] = {}
+    for blob in blobs:
+        for d in _walk(blob):
+            post_id = d.get("post_id")
+            if not (isinstance(post_id, str) and post_id.isdigit()) or d.get("__typename") not in (None, "Story"):
+                continue
+            text = _story_text(d)
+            if not text:
+                continue
+            url = next((u for u in (_first(d, "url"), _first(d, "permalink_url"))
+                        if isinstance(u, str) and ("/posts/" in u or "/permalink/" in u)), None)
+            created = _first(d, "creation_time", int)
+            actor = next((x for x in d.get("actors") or [] if isinstance(x, dict)), None) or {}
+            old = posts.get(post_id)
+            # The same post appears several times (feed unit, nested story); keep the fullest view.
+            if old is None or len(text) > len(old["text"]) or (not old["images"] and _images(d)):
+                posts[post_id] = {"id": post_id, "text": text, "created": created or (old or {}).get("created"),
+                                  "url": url or (old or {}).get("url"), "images": _images(d) or (old or {}).get(
+                                      "images", []), "author": actor.get("name")}
+    return list(posts.values())
+
+
+def post_to_listing(group_url: str, group_title: str, p: dict) -> Optional[Listing]:
+    url = p.get("url") or group_url.rstrip("/") + f"/posts/{p['id']}/"
+    l = _sale_listing(SOURCE, p["id"], url, "", p["text"], images=p["images"], seller=p.get("author"),
+                      channel=group_title or None, posted_at=p.get("created"))
+    if l:
+        l.status = "sold" if parse.is_sold(p["text"]) else "active"
+    return l
+
+
+def find_groups(blobs: list[Any]) -> list[tuple[str, str]]:
+    """(url, name) of groups in search results."""
+    out: dict[str, str] = {}
+    for blob in blobs:
+        for d in _walk(blob):
+            if d.get("__typename") == "Group" and isinstance(d.get("name"), str):
+                url = d.get("url") if isinstance(d.get("url"), str) else ""
+                m = _GROUP_LINK.search(url)
+                handle = m.group(1) if m else (str(d["id"]) if str(d.get("id") or "").isdigit() else None)
+                if handle:
+                    out.setdefault(f"https://www.facebook.com/groups/{handle}/", d["name"])
+    return list(out.items())
+
+
+# --- browser ----------------------------------------------------------------
+
+class _Browser:
+    """A browser with the saved Facebook session; saves refreshed cookies when closed."""
+
+    def __init__(self, storage: Optional[str]):
+        self.storage = storage
+        self.pw = self.browser = self.ctx = None
+
+    async def __aenter__(self):
+        from patchright.async_api import async_playwright
+
+        self.pw = await async_playwright().start()
+        self.browser = await self.pw.chromium.launch(channel="chromium", headless=True)
+        self.ctx = await self.browser.new_context(storage_state=self.storage, locale="en-US",
+                                                  timezone_id="Asia/Nicosia", viewport={"width": 1280, "height": 900})
+        return self
+
+    async def save(self) -> None:
+        path = state_path()
+        await self.ctx.storage_state(path=str(path))
+        path.chmod(0o600)
+
+    async def has_session(self) -> bool:
+        return any(c["name"] == "c_user" for c in await self.ctx.cookies(HOME))
+
+    async def __aexit__(self, *exc):
+        try:
+            if self.storage and await self.has_session():
+                await self.save()
+        finally:
+            await self.browser.close()
+            await self.pw.stop()
+
+
+async def _pause(lo: float = 2.0, hi: float = 5.0) -> None:
+    await asyncio.sleep(random.uniform(lo, hi))
+
+
+async def _read(page, url: str, scrolls: int, enough=lambda blobs: False) -> list[Any]:
+    """Open `url`, scroll like a person and collect the JSON Facebook loads."""
+    bodies: list[asyncio.Future] = []
+
+    def on_response(r) -> None:
+        if "/api/graphql" in r.url:
+            bodies.append(asyncio.ensure_future(r.text()))
+
+    page.on("response", on_response)
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        await _pause(3, 6)
+        if "/login" in page.url or "checkpoint" in page.url:
+            raise LoggedOut(f"Facebook asked to log in again ({page.url[:80]})")
+        blobs = list(json_blobs(await page.content()))
+        for _ in range(scrolls):
+            await page.mouse.wheel(0, random.randint(1800, 3200))
+            await _pause(1.5, 4)
+            for b in [b for b in bodies if b.done()]:
+                bodies.remove(b)
+                if not b.cancelled() and not b.exception():
+                    blobs += list(json_blobs(b.result()))
+            if enough(blobs):
+                break
+        return blobs
+    finally:
+        page.remove_listener("response", on_response)
+        for b in bodies:
+            b.cancel()
+
+
+class LoggedOut(RuntimeError):
+    pass
+
+
+async def scrape_groups(ctx: Context, max_groups: int = 20) -> list[Listing]:
+    """Read the newest posts of each enabled group (least recently read first)."""
+    groups = sorted(ctx.db.channels("fb_group"), key=lambda g: g["last_checked"] or 0)[:max_groups]
+    out: list[Listing] = []
+    async with _Browser(str(state_path())) as b:
+        page = await b.ctx.new_page()
+        for g in groups:
+            since = int(g["cursor"] or 0) or int(time.time() - config.backfill_days * 86400)
+            url = g["handle"].rstrip("/") + "/?sorting_setting=CHRONOLOGICAL"
+
+            def reached_old(blobs, since=since):
+                times = [p["created"] for p in extract_posts(blobs) if p.get("created")]
+                return bool(times) and min(times) < since
+
+            try:
+                blobs = await _read(page, url, scrolls=8 if g["cursor"] else 25, enough=reached_old)
+            except LoggedOut as e:
+                state_path().unlink(missing_ok=True)
+                ctx.note(f"facebook: {e}; reconnect it on the Sources page")
+                break
+            except Exception as e:
+                ctx.note(f"facebook: {g['handle']} failed: {e}")
+                continue
+            posts = extract_posts(blobs)
+            title = g["title"] if g["title"] and not g["title"].startswith("http") else ""
+            found = [l for p in posts if (p.get("created") or since) >= since
+                     and (l := post_to_listing(g["handle"], title, p))]
+            newest = max([p["created"] for p in posts if p.get("created")] + [since])
+            ctx.db.update_channel("fb_group", g["handle"], cursor=str(newest), last_checked=int(time.time()),
+                                  hits=g["hits"] + len(found), checks=g["checks"] + 1)
+            out += found
+            await _pause(4, 9)
+    return out
+
+
+async def discover_groups(ctx: Context, terms: list[str]) -> int:
+    """Find car groups with Facebook's own group search."""
+    added = 0
+    from .telegram import looks_relevant
+
+    async with _Browser(str(state_path())) as b:
+        page = await b.ctx.new_page()
+        for term in terms:
+            try:
+                blobs = await _read(page, f"https://www.facebook.com/search/groups/?q={term}", scrolls=2)
+            except LoggedOut:
+                state_path().unlink(missing_ok=True)
+                break
+            except Exception as e:
+                ctx.note(f"facebook: group search {term!r} failed: {e}")
+                continue
+            for url, name in find_groups(blobs):
+                if looks_relevant(name, url):
+                    added += ctx.db.add_channel("fb_group", url, name, "group")
+            await _pause(3, 7)
+    return added
+
+
+# --- login from the app ---------------------------------------------------------
+
+class Login:
+    """One login attempt, driven step by step from the app (email+password, then maybe a code)."""
+
+    def __init__(self):
+        self.b: Optional[_Browser] = None
+        self.page = None
+        self.started = time.time()
+
+    async def _state(self) -> dict[str, str]:
+        await _pause(3, 5)
+        if await self.b.has_session() and "checkpoint" not in self.page.url and "two_step" not in self.page.url:
+            await self.b.save()
+            await self.close()
+            return {"state": "ok"}
+        text = (await self.page.inner_text("body"))[:600]
+        code_box = await self.page.query_selector(
+            'input[name="approvals_code"], input[autocomplete="one-time-code"], input[name="email_code"], '
+            'input[type="text"][inputmode="numeric"], input[type="number"]')
+        if code_box:
+            return {"state": "code", "message": text}
+        if re.search(r"another device|approve|notification|check your", text, re.I):
+            return {"state": "approve", "message": text}
+        if await self.page.query_selector('input[name="pass"]'):
+            return {"state": "error", "message": text or "Facebook didn't accept the login"}
+        return {"state": "unknown", "message": text}
+
+    async def start(self, email: str, password: str) -> dict[str, str]:
+        self.b = await _Browser(None).__aenter__()
+        self.page = await self.b.ctx.new_page()
+        await self.page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+        await _pause(2, 4)
+        for sel in ('button[data-cookiebanner="accept_button"]', 'button:has-text("Allow all cookies")',
+                    'button:has-text("Accept all")'):
+            btn = await self.page.query_selector(sel)
+            if btn:
+                await btn.click()
+                await _pause(1, 2)
+                break
+        await self.page.fill('input[name="email"]', email)
+        await _pause(0.5, 1.5)
+        await self.page.fill('input[name="pass"]', password)
+        await _pause(0.5, 1.5)
+        await self.page.press('input[name="pass"]', "Enter")
+        return await self._state()
+
+    async def code(self, code: str) -> dict[str, str]:
+        box = await self.page.query_selector(
+            'input[name="approvals_code"], input[autocomplete="one-time-code"], input[name="email_code"], '
+            'input[type="text"][inputmode="numeric"], input[type="number"], input[type="text"]')
+        if not box:
+            return await self._state()
+        await box.fill(code.strip())
+        await _pause(0.5, 1.5)
+        await box.press("Enter")
+        await _pause(3, 5)
+        # "Save browser?" / "Remember this browser" style follow-ups: take the first button that continues.
+        for _ in range(3):
+            if await self.b.has_session() and "checkpoint" not in self.page.url:
+                break
+            btn = await self.page.query_selector('button[type="submit"], div[role="button"]:has-text("Continue")')
+            if not btn:
+                break
+            await btn.click()
+            await _pause(2, 4)
+        return await self._state()
+
+    async def check(self) -> dict[str, str]:
+        return await self._state()
+
+    async def close(self) -> None:
+        if self.b:
+            b, self.b = self.b, None
+            await b.browser.close()
+            await b.pw.stop()

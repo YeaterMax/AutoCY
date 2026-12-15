@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Settings, type Status } from "../api";
 import { ago, dateTime, PLATFORM_NAMES, sourceName } from "../format";
 import { RefreshIcon } from "../icons";
+import { AccountPanel } from "./AccountPanel";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // What each source costs, shown next to its switch.
@@ -10,7 +11,7 @@ const SOURCE_COST: Record<string, string> = {
   fb_marketplace: "Free (server browser); ~$0.003 a search, ~$1–3 a full sweep if blocked",
   websites: "Free",
   telegram: "Free",
-  fb_groups: "Paid: ~$0.03 a search + $0.0026 a post (~$10–25/month)",
+  fb_groups: "Free with the Facebook account; otherwise ~$10–25/month",
   instagram: "Paid: ~$0.02–0.15 a search (~$2–5/month)",
 };
 
@@ -77,6 +78,12 @@ export function StatusPage() {
           {s.running ? <span className="spinner" /> : <RefreshIcon size={18} />} {s.running ? "Searching…" : "Search all sources now"}
         </button>
         {msg && <p className="subtle" style={{ marginBottom: 0 }}>{msg}</p>}
+      </div>
+
+      <div className="panel">
+        <h3>Accounts</h3>
+        <AccountPanel platform="telegram" connected={s.telegram_account} onChange={load} />
+        <AccountPanel platform="facebook" connected={s.facebook_account} onChange={load} />
       </div>
 
       <div className="panel">

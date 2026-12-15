@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # One-time setup for an Ubuntu 22.04/24.04 server. Run as root:
-#   bash <(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-#     https://raw.githubusercontent.com/YeaterMax/AutoCY/main/deploy/install.sh)
+#   BRANCH=main bash <(curl -fsSL https://raw.githubusercontent.com/YeaterMax/AutoCY/main/deploy/install.sh)
 # Re-running it is safe; it updates the code and keeps your settings.
 set -euo pipefail
 
@@ -53,11 +52,10 @@ fi
 echo "==> Settings"
 if [ ! -f "$ENV_FILE" ]; then
   PASSWORD=$(ask_secret 'Choose a password for the app: ')
-  MONID=$(ask_secret 'Monid API key (from app.monid.ai/access/api-keys): ')
-  echo "Telegram (optional now, needed for groups and search). Create an app at https://my.telegram.org -> API development tools."
-  TG_ID=$(ask 'Telegram api_id (Enter to skip): ')
-  TG_HASH=""
-  [ -n "$TG_ID" ] && TG_HASH=$(ask_secret 'Telegram api_hash: ')
+  echo "Monid is only a paid fallback for when the server's free browser is blocked."
+  MONID=$(ask_secret 'Monid API key (Enter to skip): ')
+  # Telegram and Facebook accounts are connected later, in the app (Sources -> Accounts).
+  TG_ID="" TG_HASH=""
   install -m 640 -o root -g autocy /dev/null "$ENV_FILE"
   cat > "$ENV_FILE" <<EOF
 AUTOCY_DATA=$DATA
@@ -155,7 +153,5 @@ echo "AutoCY is running at:  https://$HOST"
 echo "Firewall: SSH port(s) ${SSH_PORTS:-22}, plus 80 and 443 are open"
 echo "Open it on your phone and use 'Add to Home Screen'."
 echo
-echo "Next steps (optional):"
-echo "  autocy telegram-login    # connect the Telegram account (asks for phone + code)"
-echo "  autocy backfill          # load all current Bazaraki ads once"
-echo "  autocy scrape            # run a search right now"
+echo "Next: in the app, open Sources -> Accounts to connect Telegram and Facebook (spare accounts),"
+echo "then tap 'Search all sources now'."

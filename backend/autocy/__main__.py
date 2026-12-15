@@ -59,7 +59,9 @@ def main() -> None:
         from .sources.telegram import _client
 
         async def login():
-            if not (config.telegram_api_id and config.telegram_api_hash):
+            from .sources.telegram import app_keys
+
+            if not all(app_keys()):
                 raise SystemExit("Set TELEGRAM_API_ID and TELEGRAM_API_HASH in the env file first.")
             client = _client()
             await client.start()  # asks for phone number, login code and 2FA password
