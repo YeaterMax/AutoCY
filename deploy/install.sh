@@ -12,6 +12,7 @@ ENV_FILE=/etc/autocy.env
 DATA=/var/lib/autocy
 
 [ "$(id -u)" = 0 ] || { echo "Run as root (sudo -i first)."; exit 1; }
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 ask() { local v; read -r -p "$1" v </dev/tty; echo "$v"; }
 # Visible input on purpose: hidden prompts confuse people pasting into web consoles. Clear the screen after.
 ask_secret() { local v; read -r -p "$1" v </dev/tty; echo "$v"; }
@@ -57,7 +58,6 @@ if [ ! -f "$ENV_FILE" ]; then
   PASSWORD="${AUTOCY_PASSWORD:-$(openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c 12)}"
   MONID=""
   TG_ID="" TG_HASH=""
-  NEW_PASSWORD=1
   install -m 640 -o root -g autocy /dev/null "$ENV_FILE"
   cat > "$ENV_FILE" <<EOF
 AUTOCY_DATA=$DATA
@@ -78,7 +78,12 @@ fi
 
 umask 022
 echo "==> Backend"
-python3 -m venv "$APP/.venv"
+# Call Python by its full path from a directory that exists: a bare "python3" fails here on some images
+# ("Unable to determine path to the running Python interpreter").
+cd /
+PY=$(readlink -f /usr/bin/python3 2>/dev/null || true)
+[ -x "${PY:-}" ] || PY=$(readlink -f "$(command -v python3)")
+"$PY" -m venv "$APP/.venv"
 "$APP/.venv/bin/pip" install -q --upgrade pip
 "$APP/.venv/bin/pip" install -q -r "$APP/backend/requirements.txt"
 chmod -R a+rX "$APP"  # earlier runs may have left the venv unreadable for the service user
@@ -155,7 +160,7 @@ echo "AutoCY is running at:  https://$HOST"
 echo "Firewall: SSH port(s) ${SSH_PORTS:-22}, plus 80 and 443 are open"
 echo "Open it on your phone and use 'Add to Home Screen'."
 echo
-[ -n "${NEW_PASSWORD:-}" ] && echo "App password:  $PASSWORD   (write it down)"
+echo "App password:  $(sed -n 's/^AUTOCY_PASSWORD=//p' "$ENV_FILE")"
 echo
 echo "Next, in the app under Sources: add the Monid key, connect Telegram and Facebook (spare accounts),"
 echo "then tap 'Search all sources now'."
