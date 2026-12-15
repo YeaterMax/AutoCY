@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { api, type LoginState } from "../api";
 
-type Platform = "telegram" | "facebook";
+type Platform = "telegram" | "facebook" | "instagram";
 
 const INTRO: Record<Platform, string> = {
   telegram: "Searches every Telegram channel and group, including groups, for free. Use a spare account.",
   facebook: "Reads Facebook groups for free. Use a spare account, never your main one: Facebook may lock it.",
+  instagram: "Reads Instagram car hashtags and sellers for free. Use a spare account, never your main one.",
 };
+
+const NAMES: Record<Platform, string> = { telegram: "Telegram", facebook: "Facebook", instagram: "Instagram" };
 
 export function AccountPanel({ platform, connected, onChange }: {
   platform: Platform; connected: boolean; onChange: () => void;
@@ -28,7 +31,7 @@ export function AccountPanel({ platform, connected, onChange }: {
       setBusy(false);
     }
   };
-  const name = platform === "telegram" ? "Telegram" : "Facebook";
+  const name = NAMES[platform];
   const state = st?.state;
 
   if (connected && state !== "code" && state !== "password") {
@@ -48,7 +51,22 @@ export function AccountPanel({ platform, connected, onChange }: {
       <div className="name"><b>{name}</b> <span className="subtle">· not connected</span></div>
       <p className="subtle">{INTRO[platform]}</p>
       {(!state || state === "error" || state === "keys" || state === "cancelled" || state === "puzzle") && (
-        platform === "telegram" ? (
+        platform === "instagram" ? (
+          <div className="login-form">
+            <ol className="subtle">
+              <li>On a computer, in Chrome, log in to instagram.com with the <b>spare</b> account.</li>
+              <li>Press <b>F12</b> (Mac: <b>⌥⌘I</b>) → <b>Network</b> tab → reload the page.</li>
+              <li>Click the top row (<b>www.instagram.com</b>) → <b>Headers</b> → under Request Headers, right-click <b>cookie</b> → <b>Copy value</b>.</li>
+              <li>Paste it below and tap Connect. Close that tab afterwards, but don't log out there.</li>
+            </ol>
+            <textarea className="field" rows={3} placeholder="Paste the cookie value here" autoComplete="off" spellCheck={false}
+                      value={form.cookies || ""} onChange={(e) => setForm({ ...form, cookies: e.target.value })} />
+            <button className="btn primary" disabled={busy || !form.cookies}
+                    onClick={() => step({ step: "cookies", cookies: form.cookies })}>
+              {busy ? <span className="spinner" /> : "Connect"}
+            </button>
+          </div>
+        ) : platform === "telegram" ? (
           <div className="login-form">
             <input className="field" placeholder="Phone number, e.g. +357 99 123456" inputMode="tel" value={form.phone || ""} onChange={set("phone")} />
             <p className="subtle">

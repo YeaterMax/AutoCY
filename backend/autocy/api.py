@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import diag, discovery, live, scrape
-from .sources import facebook, telegram
+from .sources import facebook, instagram, telegram
 from .config import config
 from .db import DB
 from .monid import Monid, api_key, save_key
@@ -189,7 +189,7 @@ async def status(request: Request):
         await m.close()
     return {"running": scrape.is_running(), "runs": db.runs(10), "monid_balance": balance,
             "month_cost": scrape.month_spent(db), "schedule": schedule(), "channels": db.channels(enabled_only=False),
-            "telegram_account": telegram.account_ready(), "facebook_account": facebook.logged_in(),
+            "telegram_account": telegram.account_ready(), "facebook_account": facebook.logged_in(), "instagram_account": instagram.logged_in(),
             "monid_key": bool(api_key()), "version": _read(config.data_dir / "version").strip(),
             "update_log": _update_log(),
             "sources": config.sources,
@@ -205,7 +205,7 @@ def _update_log() -> str:
 def diagnostics(lines: int = 150):
     """What the server has been doing: recent searches per source and the latest log lines (no secrets)."""
     return {"version": _read(config.data_dir / "version").strip(), "running": scrape.is_running(),
-            "telegram_account": telegram.account_ready(), "facebook_account": facebook.logged_in(),
+            "telegram_account": telegram.account_ready(), "facebook_account": facebook.logged_in(), "instagram_account": instagram.logged_in(),
             "monid_key": bool(api_key()), "month_cost": scrape.month_spent(db), "settings": scrape.settings(db),
             "runs": db.runs(5), "live": live.recent(10), "log": list(diag.LINES)[-max(1, min(lines, 400)):]}
 
@@ -225,11 +225,23 @@ def update(_: None = Depends(auth)):
 
 
 @app.post("/api/refresh")
-async def refresh(_: None = Depends(auth)):
+async def refresh(request: Request, source: Optional[str] = None):
+    """Run now. Without the password only the free account sources, once every 10 minutes (for checking them)."""
+    global _guest_run
+    if not authed(request):
+        free = {"instagram": instagram.logged_in(), "fb_groups": facebook.logged_in()}
+        if not free.get(source or ""):
+            raise HTTPException(401, "login required")
+        if time.time() - _guest_run < 600:
+            raise HTTPException(429, "one check every 10 minutes")
+        _guest_run = time.time()
     if scrape.is_running():
         return {"started": False, "reason": "already running"}
-    asyncio.create_task(scrape.run(db, "manual"))
+    asyncio.create_task(scrape.run(db, "manual", [source] if source else None))
     return {"started": True}
+
+
+_guest_run = 0.0
 
 
 class Schedule(BaseModel):
@@ -301,7 +313,12 @@ async def _login_step(platform: str, body: LoginStep) -> dict[str, str]:
             _logins.pop(platform, None)
         result = await facebook.import_cookies(body.cookies)
         if result["state"] == "ok":
-            _facebook_on()
+            _source_on("fb_groups")
+        return result
+    if platform == "instagram":
+        result = await instagram.import_cookies(body.cookies)
+        if result["state"] == "ok":
+            _source_on("instagram")
         return result
     if body.step == "cancel" or (body.step == "start" and cur):
         if cur:
@@ -325,20 +342,20 @@ async def _login_step(platform: str, body: LoginStep) -> dict[str, str]:
         await cur.close()
         _logins.pop(platform, None)
     if result["state"] == "ok" and platform == "facebook":
-        _facebook_on()
+        _source_on("fb_groups")
     return result
 
 
-def _facebook_on() -> None:
-    """Facebook groups were off because they were paid; with the account they're free."""
+def _source_on(name: str) -> None:
+    """Facebook groups and Instagram were off because they were paid; with an account they're free."""
     st = db.get("settings")
     if st:
-        db.set("settings", {**st, "sources_off": [x for x in st.get("sources_off", []) if x != "fb_groups"]})
+        db.set("settings", {**st, "sources_off": [x for x in st.get("sources_off", []) if x != name]})
 
 
 @app.post("/api/accounts/{platform}")
 async def account_login(platform: str, body: LoginStep, _: None = Depends(auth)):
-    if platform not in ("telegram", "facebook"):
+    if platform not in ("telegram", "facebook", "instagram"):
         raise HTTPException(404)
     try:
         return await _login_step(platform, body)
@@ -354,6 +371,8 @@ async def account_login(platform: str, body: LoginStep, _: None = Depends(auth))
 async def account_logout(platform: str, _: None = Depends(auth)):
     if platform == "facebook":
         facebook.state_path().unlink(missing_ok=True)
+    elif platform == "instagram":
+        instagram.state_path().unlink(missing_ok=True)
     elif platform == "telegram":
         await telegram.disconnect()
         config.telegram_session.unlink(missing_ok=True)

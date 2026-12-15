@@ -12,7 +12,7 @@ const SOURCE_COST: Record<string, string> = {
   websites: "Free",
   telegram: "Free",
   fb_groups: "Free with the Facebook account; otherwise ~$10–25/month",
-  instagram: "Paid: ~$0.02–0.15 a search (~$2–5/month)",
+  instagram: "Free with the Instagram account; otherwise ~$2–5/month",
 };
 
 export function StatusPage() {
@@ -96,6 +96,7 @@ export function StatusPage() {
         <h3>Accounts</h3>
         <AccountPanel platform="telegram" connected={s.telegram_account} onChange={load} />
         <AccountPanel platform="facebook" connected={s.facebook_account} onChange={load} />
+        <AccountPanel platform="instagram" connected={s.instagram_account} onChange={load} />
       </div>
 
       <div className="panel">

@@ -19,6 +19,9 @@ FEED_URL = ("https://www.facebook.com/marketplace/{center}/vehicles"
 SEARCH_URL = ("https://www.facebook.com/marketplace/{center}/search/"
               "?query={query}&sortBy=creation_time_descend&exact=false&radius={radius}")
 ITEM_URL = "https://www.facebook.com/marketplace/item/{id}/"
+# Search results aren't limited to vehicles: titles that name a part (wheels, a 19" rim, an engine...).
+_PART_TITLE = re.compile(r"\b(wheels?|rims?|alloys|tyres?|tires|engine|mixani|gearbox|headlights?|bumper|seats|"
+                         r"mirrors?|ζάντες|ζαντες|диски|двигатель|колеса)\b|\b\d{2}\s*(\"|”|''|inch)", re.I)
 # Logged out, a feed page shows only the newest ~24 listings. When a page is all newer than our last visit,
 # we may have missed some, so the feed is split into price bands (and bands into halves) until it isn't.
 BANDS = [(None, 2000), (2000, 4000), (4000, 6000), (6000, 9000), (9000, 13000), (13000, 20000), (20000, 35000),
@@ -76,7 +79,12 @@ def to_listing(item: dict) -> Optional[Listing]:
     if parse._contains(text, vocab.PARTS) or parse._contains(text, vocab.NOT_FOR_SALE) or parse._TYRE.search(text):
         return None
     l = parse.enrich(l)
-    # The vehicles category also has bikes, boats and junk; keep what reads like a car.
+    price = l.price or 0
+    if _PART_TITLE.search(l.title) and (price < 3000 or (not l.year and price < 8000)):
+        return None
+    # The vehicles category (and search results) also have bikes, boats, parts and junk; keep what reads like a car.
+    if not l.year and l.price is not None and l.price < 1000:
+        return None
     return l if (l.make or l.year) else None
 
 

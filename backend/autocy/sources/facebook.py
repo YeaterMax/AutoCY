@@ -336,7 +336,7 @@ async def discover_groups(ctx: Context, terms: list[str]) -> int:
 _NEEDED = ("c_user", "xs")
 
 
-def parse_cookies(text: str) -> list[dict[str, Any]]:
+def parse_cookies(text: str, site: str = "facebook") -> list[dict[str, Any]]:
     """Cookies copied from a browser where the spare account is logged in, in whatever form they came:
     a Cookie-Editor / EditThisCookie JSON export, a {"cookies": [...]} file, a cookies.txt, or "name=value; ..."."""
     text = (text or "").strip()
@@ -350,13 +350,13 @@ def parse_cookies(text: str) -> list[dict[str, Any]]:
             if not items and "c_user" in data:  # {"c_user": "...", "xs": "..."}
                 items = [{"name": k, "value": v} for k, v in data.items() if isinstance(v, str)]
         for c in items if isinstance(items, list) else []:
-            if isinstance(c, dict) and c.get("name") and "facebook" in str(c.get("domain", "facebook")):
+            if isinstance(c, dict) and c.get("name") and site in str(c.get("domain", site)):
                 exp = c.get("expirationDate") or c.get("expires")
                 pairs[str(c["name"])] = (str(c.get("value", "")), float(exp) if exp and float(exp) > 0 else None)
     except (ValueError, TypeError, AttributeError):
         for line in text.splitlines():
             cols = line.split("\t")
-            if len(cols) >= 7 and "facebook" in cols[0]:  # cookies.txt
+            if len(cols) >= 7 and site in cols[0]:  # cookies.txt
                 pairs[cols[5]] = (cols[6].strip(), float(cols[4]) if cols[4].strip().isdigit() and int(cols[4]) else None)
         if not pairs:
             for part in re.split(r";\s*|\n", text.removeprefix("Cookie:").removeprefix("cookie:")):
@@ -364,8 +364,8 @@ def parse_cookies(text: str) -> list[dict[str, Any]]:
                     k, v = part.split("=", 1)
                     pairs[k.strip()] = (v.strip(), None)
     year = time.time() + 365 * 86400
-    return [{"name": k, "value": v, "domain": ".facebook.com", "path": "/", "expires": exp or year,
-             "httpOnly": k in ("xs", "fr", "datr", "sb"), "secure": True, "sameSite": "None"}
+    return [{"name": k, "value": v, "domain": f".{site}.com", "path": "/", "expires": exp or year,
+             "httpOnly": k in ("xs", "fr", "datr", "sb", "sessionid"), "secure": True, "sameSite": "None"}
             for k, (v, exp) in pairs.items() if k and v]
 
 

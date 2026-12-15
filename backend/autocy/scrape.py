@@ -12,7 +12,7 @@ from .config import config
 from .db import DB
 from .models import Listing
 from .monid import BudgetExceeded, Monid, MonidError
-from .sources import bazaraki, browser, facebook, fb_marketplace, social, telegram, websites
+from .sources import bazaraki, browser, facebook, fb_marketplace, instagram, social, telegram, websites
 from .sources.base import Context
 
 log = logging.getLogger("autocy")
@@ -36,6 +36,8 @@ def settings(db: DB) -> dict[str, Any]:
     off = config.sources_off
     if facebook.logged_in():  # Facebook groups are free with the account
         off = [x for x in off if x != "fb_groups"]
+    if instagram.logged_in():  # and Instagram with its account
+        off = [x for x in off if x != "instagram"]
     return {"monthly_budget": config.monthly_budget, "sources_off": off, **db.get("settings", {})}
 
 
@@ -95,7 +97,7 @@ async def _source(ctx: Context, name: str, force_sweep: bool = False) -> list[Li
         # Free with the logged-in spare account; otherwise Apify, paid per post.
         return await (facebook.scrape_groups(ctx) if facebook.logged_in() else social.scrape_fb_groups(ctx))
     if name == "instagram":
-        return await social.scrape_instagram(ctx)
+        return await (instagram.scrape(ctx) if instagram.logged_in() else social.scrape_instagram(ctx))
     if name == "websites":
         return await websites.scrape(ctx, max_pages=config.website_pages)
     raise ValueError(f"unknown source {name}")
