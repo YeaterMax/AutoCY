@@ -268,7 +268,7 @@ class LoggedOut(RuntimeError):
     pass
 
 
-async def scrape_groups(ctx: Context, max_groups: int = 20) -> list[Listing]:
+async def scrape_groups(ctx: Context, max_groups: int = 10) -> list[Listing]:
     """Read the newest posts of each enabled group (least recently read first)."""
     groups = sorted(ctx.db.channels("fb_group"), key=lambda g: g["last_checked"] or 0)[:max_groups]
     out: list[Listing] = []

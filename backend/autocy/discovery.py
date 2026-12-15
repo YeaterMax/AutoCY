@@ -96,21 +96,31 @@ async def _web(ctx: Context) -> int:
 
 
 async def discover(ctx: Context, force: bool = False) -> int:
+    """Look for new channels, groups and sites. Each way of looking has its own timer, so an account connected
+    later is used at the next run rather than a week later."""
     seed(ctx.db)
-    last = ctx.db.get("last_discovery", 0)
-    if not force and time.time() - last < DISCOVERY_EVERY:
-        return 0
-    added = await _web(ctx)
-    if telegram.account_ready():
+    now = time.time()
+
+    def due(key: str) -> bool:
+        return force or now - ctx.db.get(key, 0) >= DISCOVERY_EVERY
+
+    added = 0
+    if due("last_discovery"):
+        added += await _web(ctx)
+        ctx.db.set("last_discovery", int(now))
+    if telegram.account_ready() and due("last_discovery:telegram"):
         try:
             added += await telegram.discover_with_account(ctx)
+            ctx.db.set("last_discovery:telegram", int(now))
         except Exception as e:
             ctx.note(f"discovery: telegram search failed: {e}")
-    if facebook.logged_in():
+    if facebook.logged_in() and due("last_discovery:facebook"):
         try:
             added += await facebook.discover_groups(ctx, FB_GROUP_SEARCHES)
+            ctx.db.set("last_discovery:facebook", int(now))
         except Exception as e:
             ctx.note(f"discovery: facebook group search failed: {e}")
-    ctx.db.set("last_discovery", int(time.time()))
+    if not added:
+        return 0
     ctx.note(f"discovery: {added} new sources")
     return added
